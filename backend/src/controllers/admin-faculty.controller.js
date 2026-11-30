@@ -4,6 +4,7 @@ const { createFacultySchema, updateFacultySchema } = require('../validators/facu
 const { normalizeStaffId } = require('../utils/identity');
 const facultySync = require('../services/faculty-sync.service');
 const facultyWebScraper = require('../services/faculty-web-scraper.service');
+const { reconcileSlotsForFaculty } = require('../services/faculty-reconcile.service');
 const logger = require('../utils/logger');
 
 const idSchema = z.coerce.number().int().positive();
@@ -85,6 +86,7 @@ async function create(req, res) {
     },
   });
 
+  await reconcileSlotsForFaculty(faculty);
   logger.audit('FACULTY_CREATED', { facultyId: faculty.id, name: faculty.name, staffId: faculty.staffId, adminUserId: req.user.id });
   return res.status(201).json({ success: true, data: serialize(faculty) });
 }
@@ -127,6 +129,7 @@ async function update(req, res) {
   }
 
   const faculty = await prisma.faculty.update({ where: { id }, data: updateData });
+  await reconcileSlotsForFaculty(faculty);
   logger.audit('FACULTY_UPDATED', { facultyId: faculty.id, name: faculty.name, staffId: faculty.staffId, adminUserId: req.user.id });
   return res.json({ success: true, data: serialize(faculty) });
 }
@@ -168,6 +171,7 @@ async function remove(req, res) {
 
 async function sync(req, res) {
   const result = await facultySync.runFacultySync();
+  await reconcileSlotsForFaculty(null);
   return res.json({ success: true, data: result });
 }
 
@@ -178,6 +182,7 @@ async function syncStatus(req, res) {
 
 async function scrapeWeb(req, res) {
   const result = await facultyWebScraper.scrapeAndUpdateFaculty();
+  await reconcileSlotsForFaculty(null);
   return res.json({ success: true, data: result });
 }
 
@@ -185,6 +190,8 @@ async function scrapeWebSingle(req, res) {
   const id = parseId(req, res);
   if (!id) return undefined;
   const result = await facultyWebScraper.scrapeAndUpdateFaculty({ facultyId: id });
+  const fac = await prisma.faculty.findUnique({ where: { id } });
+  if (fac) await reconcileSlotsForFaculty(fac);
   return res.json({ success: true, data: result });
 }
 
