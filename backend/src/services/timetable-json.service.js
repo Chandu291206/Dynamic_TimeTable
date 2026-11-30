@@ -178,9 +178,18 @@ async function importTimetableJson(rawJson, { db = prisma } = {}) {
       }
     }
 
+    // Strip parenthetical elective tags like "AI(PE-I)" -> "AI" so we don't create duplicate subjects
+    const stripElectiveParens = (val) => {
+      if (!val) return '';
+      const stripped = String(val).replace(/\s*\(\s*(PE|OE)\s*[-:]?\s*([0-9IVXLCDM]+|NPTEL)?\s*\)\s*/gi, ' ').replace(/\s+/g, ' ').trim();
+      return stripped || String(val).trim();
+    };
+
     // Upsert Subject using shortform or name as the primary reference code (not regulation code)
-    const primaryCode = normalizeSubjectCode(course.shortform || course.course_name || course.course_code);
-    const subjectName = (course.course_name || course.shortform || primaryCode).trim();
+    const rawShortform = stripElectiveParens(course.shortform);
+    const rawName = stripElectiveParens(course.course_name);
+    const primaryCode = normalizeSubjectCode(rawShortform || rawName || course.course_code);
+    const subjectName = (rawName || rawShortform || primaryCode).trim();
     const isBreak = Boolean(course.is_break || primaryCode === 'LUNCH');
 
     const subjectRecord = await db.subject.upsert({
