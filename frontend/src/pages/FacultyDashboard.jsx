@@ -84,13 +84,27 @@ export default function FacultyDashboard() {
 
   const slotLookup = useMemo(() => {
     const map = new Map()
-    for (const s of data?.slots || []) {
-      const key = `${s.day}|${s.startTime}`
-      if (!map.has(key)) map.set(key, [])
-      map.get(key).push(s)
+    for (const p of periods) {
+      for (const d of DAYS) {
+        const key = `${d.day}|${p.startTime}`
+        const matching = (data?.slots || []).filter(
+          (s) =>
+            s.day === d.day &&
+            (s.startTime === p.startTime ||
+              (s.startTime <= p.startTime && s.endTime >= p.endTime))
+        )
+        if (matching.length > 0) {
+          map.set(key, matching)
+        }
+      }
     }
     return map
-  }, [data])
+  }, [data, periods])
+
+  const todayDayIndex = useMemo(() => {
+    const jsDay = new Date().getDay() // 0 = Sun, 1 = Mon ... 6 = Sat
+    return jsDay === 0 ? -1 : jsDay - 1
+  }, [])
 
   if (authLoading || loading) {
     return (
@@ -212,72 +226,93 @@ export default function FacultyDashboard() {
               <p>You currently have no timetable slots assigned to your faculty profile.</p>
             </div>
           ) : activeView === 'timetable' ? (
-            <div className="admin-table-wrapper">
-              <table className="admin-table" aria-label="Faculty Weekly Timetable">
+            <div className="weekly-matrix-scroll">
+              <table className="weekly-matrix-table" aria-label="Faculty Weekly Timetable">
                 <thead>
                   <tr>
-                    <th scope="col">Day</th>
-                    {periods.map((p) => (
-                      <th key={`${p.startTime}-${p.endTime}`} scope="col">
-                        <div>{p.name || `P${p.period || ''}`}</div>
-                        <small style={{ fontWeight: 400, color: '#6b6358' }}>
-                          {p.startTime}–{p.endTime}
-                        </small>
+                    <th scope="col" className="matrix-th-corner">
+                      <span>Day / Period</span>
+                    </th>
+                    {periods.map((p, pIdx) => (
+                      <th key={`${p.startTime}-${p.endTime}`} scope="col" className="matrix-th-period">
+                        <span className="matrix-th-period-label">
+                          {`PERIOD ${p.period || pIdx + 1}`}
+                        </span>
+                        <span className="matrix-th-time">
+                          {p.startTime} - {p.endTime}
+                        </span>
                       </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {DAYS.map((d) => (
-                    <tr key={d.day}>
-                      <td><b>{d.name}</b></td>
-                      {periods.map((p) => {
-                        const cellSlots = slotLookup.get(`${d.day}|${p.startTime}`) || []
-                        return (
-                          <td key={`${d.day}-${p.startTime}`} style={{ verticalAlign: 'top', minWidth: '140px' }}>
-                            {cellSlots.length === 0 ? (
-                              <span style={{ color: '#b5aa99' }}>—</span>
-                            ) : (
-                              cellSlots.map((s) => (
-                                <div
+                  {DAYS.map((d) => {
+                    const isToday = d.day === todayDayIndex
+                    return (
+                      <tr key={d.day} className={`matrix-row ${isToday ? 'matrix-row--today' : ''}`}>
+                        <th scope="row" className="matrix-td-day">
+                          <div className="matrix-day-cell-inner">
+                            <span className="matrix-day-name">{d.name}</span>
+                            {isToday && <span className="today-badge">Today</span>}
+                          </div>
+                        </th>
+                        {periods.map((p, pIdx) => {
+                          const cellSlots = slotLookup.get(`${d.day}|${p.startTime}`) || []
+                          if (cellSlots.length === 0) {
+                            return (
+                              <td key={`${d.day}-${p.startTime}-${pIdx}`} className="matrix-td-cell matrix-td-empty">
+                                <span className="matrix-empty-dash">—</span>
+                              </td>
+                            )
+                          }
+                          return (
+                            <td key={`${d.day}-${p.startTime}-${pIdx}`} className="matrix-td-cell matrix-td-session">
+                              {cellSlots.map((s) => (
+                                <Link
                                   key={s.id}
+                                  to={s.class ? `/timetable/${s.class.id}` : '#'}
+                                  className="matrix-slot-btn"
                                   style={{
-                                    padding: '0.4rem 0.5rem',
-                                    background: '#fbf8f3',
-                                    border: '1px solid #e2d8c7',
-                                    borderRadius: '6px',
-                                    marginBottom: '0.25rem',
-                                    fontSize: '0.82rem',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    justifyContent: 'center',
+                                    gap: '0.28rem',
+                                    padding: '0.55rem 0.65rem',
+                                    textDecoration: 'none',
+                                    color: 'inherit',
+                                    borderBottom: cellSlots.length > 1 ? '1px dashed #e2d8c7' : 'none',
                                   }}
+                                  title={`${s.subject?.name || s.subject?.code || 'Class'} · ${s.class?.label || ''} · Room ${s.room || 'TBA'}`}
                                 >
-                                  <div>
-                                    <b>{s.subject?.code || s.subject?.name || 'Class'}</b>
+                                  <div className="matrix-slot-subject-wrap">
+                                    <span className="matrix-slot-subject">
+                                      {s.subject?.code || s.subject?.name || 'Class'}
+                                    </span>
                                     {s.batch !== 'All' && (
-                                      <span className="badge-count" style={{ marginLeft: '0.35rem', fontSize: '0.7rem' }}>
+                                      <span className="elective-tag-badge" title={s.batch}>
                                         {s.batch}
                                       </span>
                                     )}
                                   </div>
-                                  <div style={{ color: '#4a433b', marginTop: '0.15rem' }}>
-                                    {s.class ? (
-                                      <Link to={`/timetable/${s.class.id}`} className="text-link">
-                                        Y{s.class.year} · {s.class.branch} · Sec {s.class.section}
-                                      </Link>
-                                    ) : '—'}
-                                  </div>
-                                  {s.room && (
-                                    <div style={{ color: '#6e655a', fontSize: '0.76rem' }}>
-                                      Room {s.room}
-                                    </div>
-                                  )}
-                                </div>
-                              ))
-                            )}
-                          </td>
-                        )
-                      })}
-                    </tr>
-                  ))}
+                                  <span
+                                    className="matrix-slot-faculty-name"
+                                    style={{ fontWeight: 600, color: '#2b241d' }}
+                                  >
+                                    {s.class
+                                      ? `Y${s.class.year} · ${s.class.branch} · Sec ${s.class.section}`
+                                      : 'Unassigned Class'}
+                                  </span>
+                                  <span style={{ fontSize: '0.73rem', color: '#7a7064' }}>
+                                    {s.room ? `Room ${s.room}` : 'Room TBA'}
+                                  </span>
+                                </Link>
+                              ))}
+                            </td>
+                          )
+                        })}
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
