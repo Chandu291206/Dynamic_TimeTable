@@ -138,7 +138,7 @@ export default function AllTimetablesPage() {
             <div className="directory-search">
               <input
                 type="search"
-                placeholder="Search branch or section..."
+                placeholder="Search branch or sec..."
                 value={branchQuery}
                 onChange={(e) => setBranchQuery(e.target.value)}
                 className="input-field"
