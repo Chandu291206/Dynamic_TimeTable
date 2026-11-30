@@ -37,7 +37,7 @@ export const colors = {
   navLink: '#3e4c61',
   scrim: 'rgba(23,37,63,0.72)',
   headerBg: 'rgba(252,249,241,0.97)',
-  stickyHeaderBg: 'rgba(244,239,228,0.97)',
+  stickyHeaderBg: '#f4efe4', // web: rgba(244,239,228,.96) + backdrop blur; opaque on mobile (no blur)
   lede: '#465264',
   facultyText: '#4f5a68',
   dtLabel: '#746d60',

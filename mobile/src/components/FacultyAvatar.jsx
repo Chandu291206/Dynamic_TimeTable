@@ -70,7 +70,7 @@ export default function FacultyAvatar({ faculty, size = 'small', style }) {
 
 const styles = StyleSheet.create({
   base: { backgroundColor: colors.avatarBg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  cell: { width: '100%', height: '100%', borderRadius: 0, backgroundColor: colors.avatarCellBg },
+  cell: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 0, backgroundColor: colors.avatarCellBg },
   cellInitials: { experimental_backgroundImage: 'linear-gradient(135deg, #dcd1be 0%, #ebe4d5 100%)' },
   initials: { color: colors.ink, fontWeight: weights.heavy },
 });
