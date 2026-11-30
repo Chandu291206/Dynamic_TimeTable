@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { NavLink, useLocation } from 'react-router-dom'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { getApiHealth } from '../api/public.js'
 import useAuth from '../hooks/useAuth.js'
 
@@ -7,8 +7,15 @@ export default function Navbar() {
   const [state, setState] = useState('checking')
   const [label, setLabel] = useState('API checking')
   const [menuOpen, setMenuOpen] = useState(false)
-  const { user } = useAuth()
+  const { user, logout } = useAuth()
   const location = useLocation()
+  const navigate = useNavigate()
+
+  const handleSignOut = async () => {
+    setMenuOpen(false)
+    await logout()
+    navigate('/')
+  }
 
   // Close menu on route change
   useEffect(() => {
@@ -54,17 +61,31 @@ export default function Navbar() {
         <div className={`nav-links ${menuOpen ? 'is-open' : ''}`}>
           <NavLink to="/" end>Home</NavLink>
           <NavLink to="/timetables">All Timetables</NavLink>
-          {user?.role === 'CR' ? (
-            <NavLink to="/cr/dashboard">CR Dashboard</NavLink>
+          {user ? (
+            <>
+              {user.role === 'CR' && (
+                <NavLink to="/cr/dashboard">CR Dashboard</NavLink>
+              )}
+              {user.role === 'FACULTY' && (
+                <NavLink to="/faculty/dashboard">Faculty Dashboard</NavLink>
+              )}
+              {(user.role === 'ADMIN' || user.role === 'HOD') && (
+                <NavLink to="/admin/dashboard">{user.role === 'HOD' ? 'HOD Console' : 'Admin Console'}</NavLink>
+              )}
+              <button
+                type="button"
+                className="text-button"
+                onClick={handleSignOut}
+                style={{ fontWeight: 600 }}
+              >
+                Sign out
+              </button>
+            </>
           ) : (
-            <NavLink to="/cr/login">CR Login</NavLink>
-          )}
-          {(user?.role === 'ADMIN' || user?.role === 'HOD') ? (
-            <NavLink to="/admin/dashboard">{user.role === 'HOD' ? 'HOD Console' : 'Admin Console'}</NavLink>
-          ) : user?.role === 'FACULTY' ? (
-            <NavLink to="/faculty/dashboard">Faculty Dashboard</NavLink>
-          ) : (
-            <NavLink to="/admin/login">Faculty Login</NavLink>
+            <>
+              <NavLink to="/cr/login">CR Login</NavLink>
+              <NavLink to="/admin/login">Faculty Login</NavLink>
+            </>
           )}
           <span className="api-status" data-state={state} role="status">
             <i className="status-dot" aria-hidden="true" />

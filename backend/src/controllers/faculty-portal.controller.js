@@ -1,7 +1,7 @@
 const prisma = require('../config/database');
 const { classLabel } = require('../services/timetable.service');
 const { resolveSlotRoom } = require('../utils/room-resolver');
-const { scrapeSingleFaculty } = require('../services/faculty-web-scraper.service');
+const { scrapeAndUpdateFaculty } = require('../services/faculty-web-scraper.service');
 const logger = require('../utils/logger');
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -123,7 +123,7 @@ async function scrapeMyProfile(req, res) {
   }
 
   try {
-    const result = await scrapeSingleFaculty(facultyId);
+    const result = await scrapeAndUpdateFaculty({ facultyId });
     const updated = await prisma.faculty.findUnique({ where: { id: facultyId } });
     logger.audit('FACULTY_SELF_SCRAPE', { facultyId, userId: req.user.id });
     return res.json({
