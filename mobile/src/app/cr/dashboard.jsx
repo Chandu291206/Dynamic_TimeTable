@@ -11,7 +11,7 @@ import FacultyDetailsSheet from '../../components/FacultyDetailsSheet';
 import TimetableGrid from '../../components/TimetableGrid';
 import { useToast } from '../../components/Toast';
 import { Button, Kicker, PaperBackground, ScheduleState } from '../../components/ui';
-import { keys, useCRDashboard } from '../../hooks/queries';
+import { useCRDashboard } from '../../hooks/queries';
 import useAuth from '../../lib/auth';
 import { colors, fonts, shadows, weights } from '../../theme';
 

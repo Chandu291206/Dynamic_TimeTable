@@ -15,6 +15,8 @@ import * as SecureStore from 'expo-secure-store';
 const TOKEN_KEY = 'tt_auth_token';
 const DEFAULT_API_URL = 'http://10.0.2.2:5000/api';
 const REQUEST_TIMEOUT_MS = 30000;
+/** For long server jobs (faculty sync/scrape, uploads, publish): pass { timeoutMs: LONG_REQUEST_MS }. */
+export const LONG_REQUEST_MS = 15 * 60 * 1000;
 
 export const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL || DEFAULT_API_URL).replace(/\/+$/, '');
 
@@ -67,9 +69,9 @@ export function setUnauthorizedHandler(handler) {
   unauthorizedHandler = handler;
 }
 
-function withTimeout(signal) {
+function withTimeout(signal, timeoutMs = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('timeout')), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(new Error('timeout')), timeoutMs);
   if (signal) {
     if (signal.aborted) controller.abort(signal.reason);
     else signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
@@ -78,7 +80,7 @@ function withTimeout(signal) {
 }
 
 async function request(path, options = {}) {
-  const { method = 'GET', body, headers = {}, signal } = options;
+  const { method = 'GET', body, headers = {}, signal, timeoutMs } = options;
   const token = getAuthToken();
   const reqHeaders = { Accept: 'application/json', ...headers };
 
@@ -93,7 +95,7 @@ async function request(path, options = {}) {
   }
 
   const url = apiUrl(path);
-  const timeout = withTimeout(signal);
+  const timeout = withTimeout(signal, timeoutMs);
   let response;
   try {
     response = await fetch(url, { method, headers: reqHeaders, body: formattedBody, signal: timeout.signal });
