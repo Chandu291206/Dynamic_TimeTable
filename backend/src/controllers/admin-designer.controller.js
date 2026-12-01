@@ -17,6 +17,7 @@ const { classLabel } = require('../services/timetable.service');
 const { recordLog } = require('../services/timetable-log.service');
 const { timesOverlap } = require('../utils/time');
 const logger = require('../utils/logger');
+const { notifyTimetablePublished } = require('../services/push.service');
 
 const idSchema = z.coerce.number().int().positive();
 
@@ -755,6 +756,8 @@ async function publishDraft(req, res, next) {
       section: publishResult.classRoom.section,
       details: `Published timetable draft #${draftId} (${publishResult.publishedSlotsCount} sessions scheduled). ${publishResult.impactWarnings.length} override warning(s).`,
     });
+
+    notifyTimetablePublished(publishResult.classRoom); // fire-and-forget mobile push; never affects this response
 
     return res.json({
       success: true,

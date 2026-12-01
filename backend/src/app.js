@@ -9,6 +9,7 @@ const authRoutes = require('./routes/auth.routes');
 const crRoutes = require('./routes/cr.routes');
 const facultyRoutes = require('./routes/faculty.routes');
 const adminRoutes = require('./routes/admin.routes');
+const { router: deviceRoutes } = require('./routes/device.routes');
 const notFound = require('./middleware/notFound');
 const errorHandler = require('./middleware/errorHandler');
 
@@ -42,6 +43,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/cr', crRoutes);
 app.use('/api/faculty', facultyRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/devices', deviceRoutes);
 app.use(notFound);
 app.use(errorHandler);
 

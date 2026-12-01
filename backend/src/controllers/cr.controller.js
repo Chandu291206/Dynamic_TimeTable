@@ -6,6 +6,7 @@ const { timeToMinutes, timesOverlap } = require('../utils/time');
 const { createOverrideSchema } = require('../validators/override.schema');
 const { recordLog } = require('../services/timetable-log.service');
 const logger = require('../utils/logger');
+const { notifyOverrideChange } = require('../services/push.service');
 
 const daysSchema = z.coerce.number().int().min(1).max(31).default(7);
 
@@ -131,6 +132,7 @@ async function createOverride(req, res) {
     date: dateValue,
     details: `Overrode slot ${startTime}–${endTime} with ${override.subject?.name || 'Self study'} (${override.faculty?.name || 'TBA'})`,
   });
+  notifyOverrideChange(override, 'created'); // fire-and-forget mobile push; never affects this response
   return res.status(201).json({ success: true, data: formatOverride(override) });
 }
 
@@ -170,6 +172,7 @@ async function deleteOverride(req, res) {
     date: override.date ? override.date.toISOString().slice(0, 10) : null,
     details: `Removed override ${override.startTime}–${override.endTime} (${override.subject?.name || 'Slot'})`,
   });
+  notifyOverrideChange(override, 'deleted'); // fire-and-forget mobile push; never affects this response
   return res.status(204).send();
 }
 

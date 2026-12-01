@@ -228,3 +228,20 @@ model TimetableLog {
 
   @@index([timestamp(sort: Desc)])
 }
+
+/// Expo push tokens registered by the mobile app (additive; mobile-only feature).
+/// A device may subscribe to a class ("My class") and/or be linked to a signed-in user / faculty.
+model DeviceToken {
+  id        Int      @id @default(autoincrement())
+  token     String   @unique @db.VarChar(255)
+  platform  String   @db.VarChar(20)
+  classId   Int?
+  userId    Int?
+  facultyId Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([classId])
+  @@index([facultyId])
+  @@index([userId])
+}
