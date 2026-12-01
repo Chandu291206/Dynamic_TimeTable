@@ -151,10 +151,10 @@ export function Alert({ type = 'error', children, style, testID }) {
 
 /* ---------- Badges ---------- */
 
-export function Badge({ children, kind = 'count', style }) {
+export function Badge({ children, kind = 'count', style, testID }) {
   const k = BADGES[kind] || BADGES.count;
   return (
-    <View style={[styles.badge, k.box, style]}>
+    <View style={[styles.badge, k.box, style]} testID={testID}>
       <Text style={[styles.badgeText, k.text]}>{children}</Text>
     </View>
   );

@@ -5,32 +5,35 @@
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, fontSizes, shadows, weights } from '../theme';
+import { OverlayHost } from './OverlayHost';
 
 export default function Sheet({ visible, onClose, eyebrow, title, children, footer, accent = colors.saffron, testID, maxHeight = '88%' }) {
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <KeyboardAvoidingView behavior="padding" style={styles.flex}>
-        <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close dialog" />
-        <View testID={testID} style={[styles.sheet, { borderTopColor: accent, maxHeight, paddingBottom: Math.max(insets.bottom, 12) }]}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.close} hitSlop={8}>
-            <Text style={styles.closeText}>×</Text>
-          </Pressable>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
-            {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
-            {title ? <Text style={styles.title}>{title}</Text> : null}
-            {children}
-          </ScrollView>
-          {footer ? <View style={styles.footer}>{footer}</View> : null}
-        </View>
-      </KeyboardAvoidingView>
+      <OverlayHost>
+        <KeyboardAvoidingView behavior="padding" style={styles.flex}>
+          <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close dialog" />
+          <View testID={testID} style={[styles.sheet, { borderTopColor: accent, maxHeight, paddingBottom: Math.max(insets.bottom, 12) }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.close} hitSlop={8}>
+              <Text style={styles.closeText}>×</Text>
+            </Pressable>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
+              {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
+              {title ? <Text style={styles.title}>{title}</Text> : null}
+              {children}
+            </ScrollView>
+            {footer ? <View style={styles.footer}>{footer}</View> : null}
+          </View>
+        </KeyboardAvoidingView>
+      </OverlayHost>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.scrim },
+  flex: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
+  backdrop: { ...StyleSheet.absoluteFillObject },
   sheet: {
     width: '100%',
     backgroundColor: colors.paperLight,
