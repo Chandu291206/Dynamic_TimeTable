@@ -14,7 +14,8 @@ import * as SecureStore from 'expo-secure-store';
 
 const TOKEN_KEY = 'tt_auth_token';
 const DEFAULT_API_URL = 'http://10.0.2.2:5000/api';
-const REQUEST_TIMEOUT_MS = 30000;
+// 45 s: free-tier hosts (e.g. Render) can take ~25 s to wake from sleep on the first request.
+const REQUEST_TIMEOUT_MS = 45000;
 /** For long server jobs (faculty sync/scrape, uploads, publish): pass { timeoutMs: LONG_REQUEST_MS }. */
 export const LONG_REQUEST_MS = 15 * 60 * 1000;
 

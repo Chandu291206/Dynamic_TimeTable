@@ -196,6 +196,7 @@ Ensure you have installed:
 3. **Update `backend/.env` with your database credentials**:
    ```env
    DATABASE_URL="postgresql://postgres:your_password@localhost:5432/timetable_db"
+   DIRECT_URL="postgresql://postgres:your_password@localhost:5432/timetable_db"   # same as DATABASE_URL locally
    JWT_SECRET="super_secret_jwt_key_change_me_in_production"
    PORT=5000
    ```
@@ -249,9 +250,12 @@ When running `npm run prisma:seed`, the following accounts are bootstrapped:
 
 The backend requires the following configuration variables inside `backend/.env`:
 
+> **Supabase (production database):** Supabase is used only as hosted PostgreSQL through Prisma; there's no supabase-js, Supabase Auth or Storage. The API connects through the **pooled** `DATABASE_URL` (port 6543, transaction mode, `?pgbouncer=true`). Migrations run through the **direct** `DIRECT_URL` (port 5432) with `npx prisma migrate deploy` only. Never run `prisma migrate dev`, `migrate reset`, `db push`, the seed or the test suite against Supabase. Develop and test against a local Postgres. Step-by-step deployment: [`mobile/README.md` §11](mobile/README.md#11-deploying-backend-changes-to-supabase).
+
 | Variable | Description | Example / Default |
 | :--- | :--- | :--- |
-| `DATABASE_URL` | PostgreSQL connection URL | `postgresql://user:pass@localhost:5432/timetable_db` |
+| `DATABASE_URL` | PostgreSQL URL used by the running API. Production (Supabase): the **transaction pooler** URL, port 6543, with `?pgbouncer=true` | `postgresql://user:pass@localhost:5432/timetable_db` |
+| `DIRECT_URL` | PostgreSQL URL used by the Prisma CLI for migrations (`prisma migrate deploy/status`). Production (Supabase): the **direct** connection, port 5432. Locally, the same as `DATABASE_URL` | `postgresql://user:pass@localhost:5432/timetable_db` |
 | `JWT_SECRET` | Secret key used to sign access tokens | `your_secret_key` |
 | `JWT_EXPIRES_IN` | Token validity duration | `8h` |
 | `PORT` | HTTP server listening port | `5000` |
