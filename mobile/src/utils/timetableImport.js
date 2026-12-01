@@ -85,12 +85,24 @@ export function convertExcelBase64(base64) {
   return { classes: parsedClasses, error: '' };
 }
 
-/** Upload error formatting shared by both modals. */
+/**
+ * Upload error formatting shared by both modals. Same "message — field: error" shape as the web, but
+ * nested errors are flattened (the web prints "0: [object Object]" for batch uploads).
+ */
+function describeFieldErrors(fields) {
+  if (!fields) return '';
+  const fmt = (v) => (Array.isArray(v) ? v.map(fmt).join(', ') : v && typeof v === 'object' ? describeFieldErrors(v) : String(v));
+  if (Array.isArray(fields)) {
+    return fields
+      .map((f) => (f && typeof f === 'object' && 'index' in f ? `Entry #${f.index + 1}: ${describeFieldErrors(f.errors)}` : fmt(f)))
+      .join('; ');
+  }
+  return Object.entries(fields)
+    .map(([k, v]) => `${k}: ${fmt(v)}`)
+    .join('; ');
+}
+
 export function formatUploadError(err, fallback) {
-  const fieldErrors = err?.fields
-    ? Object.entries(err.fields)
-        .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`)
-        .join('; ')
-    : '';
+  const fieldErrors = describeFieldErrors(err?.fields);
   return String(err?.message || fallback) + (fieldErrors ? ` — ${fieldErrors}` : '');
 }

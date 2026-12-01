@@ -3,6 +3,7 @@
  * .admin-section-header, .admin-card, .admin-empty-card, and the mobile replacement for .admin-table
  * rows (cards with label/value lines and action buttons).
  */
+import { useEffect, useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { colors, fonts, shadows, weights } from '../theme';
 import { Kicker, TextButton } from './ui';
@@ -30,9 +31,19 @@ export function TagText({ children, bold }) {
 }
 
 export function NavTabs({ tabs, value, onChange, testIDPrefix = 'tab' }) {
+  const scrollRef = useRef(null);
+  const positions = useRef({});
+  // Keep the active tab visible (e.g. after a deep link to /admin?tab=logs).
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const x = positions.current[value];
+      if (x !== undefined) scrollRef.current?.scrollTo({ x: Math.max(0, x - 24), animated: true });
+    }, 50);
+    return () => clearTimeout(t);
+  }, [value]);
   return (
     <View style={styles.tabsWrap}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
+      <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
         {tabs.map((tab) => {
           const active = tab.id === value;
           return (
@@ -42,6 +53,10 @@ export function NavTabs({ tabs, value, onChange, testIDPrefix = 'tab' }) {
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
               onPress={() => onChange(tab.id)}
+              onLayout={(e) => {
+                positions.current[tab.id] = e.nativeEvent.layout.x;
+                if (active) scrollRef.current?.scrollTo({ x: Math.max(0, e.nativeEvent.layout.x - 24), animated: false });
+              }}
               style={[styles.tab, active && styles.tabActive]}
             >
               {tab.icon ? <Text style={styles.tabIcon}>{tab.icon}</Text> : null}
