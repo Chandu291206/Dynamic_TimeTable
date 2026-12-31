@@ -9,11 +9,13 @@ const { resolvePeriodsFromList } = require('../utils/period-resolver');
 const {
   findClashes,
   assertNoClashes,
+  sameAcademicYearWhere,
   acquireClashLock,
   getFacultyBusyMap,
   ClashError,
 } = require('../services/clash.service');
 const { classLabel } = require('../services/timetable.service');
+const { serializeSlot, serializeDraft } = require('../services/designer.service');
 const { recordLog } = require('../services/timetable-log.service');
 const { timesOverlap } = require('../utils/time');
 const logger = require('../utils/logger');
@@ -23,74 +25,6 @@ const idSchema = z.coerce.number().int().positive();
 function parseId(value) {
   const parsed = idSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
-}
-
-function serializeSlot(slot) {
-  return {
-    id: slot.id,
-    draftId: slot.draftId,
-    day: slot.day,
-    startTime: slot.startTime,
-    endTime: slot.endTime,
-    room: slot.room || null,
-    startPeriodId: slot.startPeriodId || null,
-    endPeriodId: slot.endPeriodId || null,
-    subjectId: slot.subjectId,
-    facultyId: slot.facultyId,
-    batchBFacultyId: slot.batchBFacultyId || null,
-    subject: slot.subject ? {
-      id: slot.subject.id,
-      code: slot.subject.code,
-      name: slot.subject.name,
-      isBreak: slot.subject.isBreak,
-    } : null,
-    faculty: slot.faculty ? {
-      id: slot.faculty.id,
-      name: slot.faculty.name,
-      staffId: slot.faculty.staffId,
-      department: slot.faculty.department,
-    } : null,
-    batchBFaculty: slot.batchBFaculty ? {
-      id: slot.batchBFaculty.id,
-      name: slot.batchBFaculty.name,
-      staffId: slot.batchBFaculty.staffId,
-      department: slot.batchBFaculty.department,
-    } : null,
-    startPeriod: slot.startPeriod ? {
-      id: slot.startPeriod.id,
-      order: slot.startPeriod.order,
-      name: slot.startPeriod.name,
-    } : null,
-    endPeriod: slot.endPeriod ? {
-      id: slot.endPeriod.id,
-      order: slot.endPeriod.order,
-      name: slot.endPeriod.name,
-    } : null,
-  };
-}
-
-function serializeDraft(draft) {
-  return {
-    id: draft.id,
-    classId: draft.classId,
-    name: draft.name,
-    version: draft.version,
-    status: draft.status,
-    createdById: draft.createdById,
-    createdBy: draft.createdBy ? { id: draft.createdBy.id, username: draft.createdBy.username } : null,
-    class: draft.class ? {
-      id: draft.class.id,
-      year: draft.class.year,
-      branch: draft.class.branch,
-      section: draft.class.section,
-      academicYear: draft.class.academicYear,
-      label: classLabel(draft.class),
-    } : undefined,
-    slotsCount: draft.slots ? draft.slots.length : (draft._count?.slots ?? 0),
-    slots: draft.slots ? draft.slots.map(serializeSlot) : undefined,
-    createdAt: draft.createdAt,
-    updatedAt: draft.updatedAt,
-  };
 }
 
 /**
@@ -149,9 +83,9 @@ async function createDraft(req, res, next) {
           where: { classId },
         });
 
-        for (const slot of liveSlots) {
-          await tx.timetableDraftSlot.create({
-            data: {
+        if (liveSlots.length > 0) {
+          await tx.timetableDraftSlot.createMany({
+            data: liveSlots.map((slot) => ({
               draftId: created.id,
               day: slot.day,
               startTime: slot.startTime,
@@ -162,7 +96,7 @@ async function createDraft(req, res, next) {
               subjectId: slot.subjectId,
               facultyId: slot.facultyId,
               batchBFacultyId: slot.batchBFacultyId,
-            },
+            })),
           });
         }
       }
@@ -175,7 +109,7 @@ async function createDraft(req, res, next) {
           slots: { include: { subject: true, faculty: true, batchBFaculty: true } },
         },
       });
-    });
+    }, { maxWait: 10000, timeout: 30000 });
 
     logger.audit('DRAFT_CREATED', {
       draftId: draft.id,
@@ -249,9 +183,12 @@ async function getDraft(req, res, next) {
 
     const periods = await prisma.period.findMany({ orderBy: [{ order: 'asc' }] });
 
-    // Validate draft against published slots of all OTHER classes
+    // Validate draft against published slots of all OTHER classes in the same academic year
     const otherPublishedSlots = await prisma.timetableSlot.findMany({
-      where: { classId: { not: draft.classId } },
+      where: {
+        classId: { not: draft.classId },
+        ...sameAcademicYearWhere(draft.class?.academicYear),
+      },
       include: { class: true, subject: true, faculty: true, batchBFaculty: true },
     });
 
@@ -304,7 +241,7 @@ async function updateCell(req, res, next) {
   try {
     const draft = await prisma.timetableDraft.findUnique({
       where: { id: draftId },
-      include: { slots: true },
+      include: { class: true, slots: true },
     });
 
     if (!draft) {
@@ -372,9 +309,12 @@ async function updateCell(req, res, next) {
       .filter((s) => !(s.day === day && s.startTime === startTime))
       .map((s) => ({ ...s, classId: draft.classId }));
 
-    // 2. Published slots of all OTHER classes
+    // 2. Published slots of all OTHER classes in the same academic year
     const otherPublishedSlots = await prisma.timetableSlot.findMany({
-      where: { classId: { not: draft.classId } },
+      where: {
+        classId: { not: draft.classId },
+        ...sameAcademicYearWhere(draft.class?.academicYear),
+      },
       include: { class: true, subject: true, faculty: true, batchBFaculty: true },
     });
 
@@ -511,12 +451,18 @@ async function getAvailability(req, res, next) {
   }
 
   try {
-    const draft = await prisma.timetableDraft.findUnique({ where: { id: draftId } });
+    const draft = await prisma.timetableDraft.findUnique({
+      where: { id: draftId },
+      include: { class: true },
+    });
     if (!draft) {
       return res.status(404).json({ success: false, error: { code: 'DRAFT_NOT_FOUND', message: 'Draft not found' } });
     }
 
-    const busyMap = await getFacultyBusyMap({ excludeClassId: draft.classId });
+    const busyMap = await getFacultyBusyMap({
+      excludeClassId: draft.classId,
+      academicYear: draft.class?.academicYear,
+    });
     return res.json({ success: true, data: { busyMap } });
   } catch (err) {
     return next(err);
@@ -535,7 +481,10 @@ async function validateDraft(req, res, next) {
   try {
     const draft = await prisma.timetableDraft.findUnique({
       where: { id: draftId },
-      include: { slots: { include: { subject: true, faculty: true, batchBFaculty: true } } },
+      include: {
+        class: true,
+        slots: { include: { subject: true, faculty: true, batchBFaculty: true } },
+      },
     });
 
     if (!draft) {
@@ -543,7 +492,10 @@ async function validateDraft(req, res, next) {
     }
 
     const otherPublishedSlots = await prisma.timetableSlot.findMany({
-      where: { classId: { not: draft.classId } },
+      where: {
+        classId: { not: draft.classId },
+        ...sameAcademicYearWhere(draft.class?.academicYear),
+      },
       include: { class: true, subject: true, faculty: true, batchBFaculty: true },
     });
 
@@ -607,9 +559,12 @@ async function publishDraft(req, res, next) {
         throw err;
       }
 
-      // 3. Re-validate against ALL other classes' published slots inside lock
+      // 3. Re-validate against ALL other classes' published slots in the same academic year inside lock
       const otherPublishedSlots = await tx.timetableSlot.findMany({
-        where: { classId: { not: draft.classId } },
+        where: {
+          classId: { not: draft.classId },
+          ...sameAcademicYearWhere(draft.class?.academicYear),
+        },
         include: { class: true, subject: true, faculty: true, batchBFaculty: true },
       });
 
@@ -631,15 +586,20 @@ async function publishDraft(req, res, next) {
       const existingByCoord = new Map(existingSlots.map((s) => [`${s.day}_${s.startTime}`, s]));
       const draftByCoord = new Map(draft.slots.map((s) => [`${s.day}_${s.startTime}`, s]));
 
-      // Delete slots that are no longer in draft
+      // Delete slots that are no longer in draft in one batch
+      const idsToDelete = [];
       for (const [coord, existing] of existingByCoord.entries()) {
         if (!draftByCoord.has(coord)) {
-          await tx.timetableSlot.delete({ where: { id: existing.id } });
+          idsToDelete.push(existing.id);
         }
       }
+      if (idsToDelete.length > 0) {
+        await tx.timetableSlot.deleteMany({ where: { id: { in: idsToDelete } } });
+      }
 
-      // Update or create draft slots
+      // Update changed slots or collect new slots for createMany
       const activePeriods = await tx.period.findMany({ orderBy: { order: 'asc' } });
+      const slotsToCreate = [];
 
       for (const [coord, draftSlot] of draftByCoord.entries()) {
         const { startPeriodId, endPeriodId } = resolvePeriodsFromList(draftSlot.startTime, draftSlot.endTime, activePeriods);
@@ -672,22 +632,23 @@ async function publishDraft(req, res, next) {
             });
           }
         } else {
-          // Insert new slot
-          await tx.timetableSlot.create({
-            data: {
-              classId: draft.classId,
-              day: draftSlot.day,
-              startTime: draftSlot.startTime,
-              endTime: draftSlot.endTime,
-              room: draftSlot.room,
-              startPeriodId: resolvedStartPeriodId,
-              endPeriodId: resolvedEndPeriodId,
-              subjectId: draftSlot.subjectId,
-              facultyId: draftSlot.facultyId,
-              batchBFacultyId: draftSlot.batchBFacultyId,
-            },
+          slotsToCreate.push({
+            classId: draft.classId,
+            day: draftSlot.day,
+            startTime: draftSlot.startTime,
+            endTime: draftSlot.endTime,
+            room: draftSlot.room,
+            startPeriodId: resolvedStartPeriodId,
+            endPeriodId: resolvedEndPeriodId,
+            subjectId: draftSlot.subjectId,
+            facultyId: draftSlot.facultyId,
+            batchBFacultyId: draftSlot.batchBFacultyId,
           });
         }
+      }
+
+      if (slotsToCreate.length > 0) {
+        await tx.timetableSlot.createMany({ data: slotsToCreate });
       }
 
       // 5. Impact Warnings: check future overrides for this class that no longer overlap any slot
@@ -737,7 +698,7 @@ async function publishDraft(req, res, next) {
         publishedSlotsCount: draft.slots.length,
         impactWarnings,
       };
-    });
+    }, { maxWait: 10000, timeout: 30000 });
 
     logger.audit('DRAFT_PUBLISHED', {
       draftId,

@@ -5,6 +5,12 @@ const { parseDate, todayAsIsoDate } = require('../utils/dates');
 const { timeToMinutes, timesOverlap } = require('../utils/time');
 const { createOverrideSchema } = require('../validators/override.schema');
 const { recordLog } = require('../services/timetable-log.service');
+const {
+  acquireClashLock,
+  assertNoClashes,
+  buildEffectiveDateSlots,
+  sameAcademicYearWhere,
+} = require('../services/clash.service');
 const logger = require('../utils/logger');
 
 const daysSchema = z.coerce.number().int().min(1).max(31).default(7);
@@ -97,41 +103,144 @@ async function createOverride(req, res) {
     return res.status(400).json({ success: false, error: { code: 'INVALID_OVERRIDE', message: 'Overrides require a scheduled Monday–Saturday timetable day' } });
   }
 
-  const [subject, faculty, batchBFaculty, recurringSlots, existingOverrides] = await Promise.all([
-    subjectId ? prisma.subject.findUnique({ where: { id: subjectId } }) : null,
-    facultyId ? prisma.faculty.findUnique({ where: { id: facultyId } }) : null,
-    batchBFacultyId ? prisma.faculty.findUnique({ where: { id: batchBFacultyId } }) : null,
-    prisma.timetableSlot.findMany({ where: { classId: req.user.classId, day }, select: { startTime: true, endTime: true } }),
-    prisma.timetableOverride.findMany({ where: { classId: req.user.classId, date }, select: { startTime: true, endTime: true } }),
-  ]);
-  if (subjectId && !subject) return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Subject not found', fields: { subjectId: 'Choose an existing subject' } } });
-  if (facultyId && !faculty) return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Faculty member not found', fields: { facultyId: 'Choose an existing faculty member' } } });
-  if (batchBFacultyId && !batchBFaculty) return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Batch B Faculty member not found', fields: { batchBFacultyId: 'Choose an existing faculty member' } } });
+  try {
+    const override = await prisma.$transaction(async (tx) => {
+      await acquireClashLock(tx);
 
-  const proposed = { startTime, endTime };
-  if (!recurringSlots.some((slot) => timesOverlap(proposed, slot))) {
-    return res.status(400).json({ success: false, error: { code: 'INVALID_OVERRIDE', message: 'Override must overlap an existing timetable slot' } });
-  }
-  if (existingOverrides.some((override) => timesOverlap(proposed, override))) {
-    return res.status(409).json({ success: false, error: { code: 'OVERRIDE_CONFLICT', message: 'This override conflicts with an existing override for the class and date' } });
-  }
+      const [classRoom, subject, faculty, batchBFaculty, recurringSlots, existingOverrides] = await Promise.all([
+        tx.classRoom.findUnique({ where: { id: req.user.classId } }),
+        subjectId ? tx.subject.findUnique({ where: { id: subjectId } }) : null,
+        facultyId ? tx.faculty.findUnique({ where: { id: facultyId } }) : null,
+        batchBFacultyId ? tx.faculty.findUnique({ where: { id: batchBFacultyId } }) : null,
+        tx.timetableSlot.findMany({ where: { classId: req.user.classId, day }, select: { startTime: true, endTime: true } }),
+        tx.timetableOverride.findMany({ where: { classId: req.user.classId, date }, select: { startTime: true, endTime: true } }),
+      ]);
 
-  const override = await prisma.timetableOverride.create({
-    data: { classId: req.user.classId, date, startTime, endTime, room, subjectId, facultyId, batchBFacultyId },
-    include: { subject: true, faculty: true, batchBFaculty: true, class: true },
-  });
-  logger.audit('OVERRIDE_CREATED', { overrideId: override.id, classId: override.classId, date: dateValue, startTime, endTime, crUserId: req.user.id });
-  await recordLog({
-    action: 'TIMETABLE_OVERWRITE',
-    performedBy: req.user?.username || 'CR',
-    year: override.class?.year,
-    branch: override.class?.branch,
-    section: override.class?.section,
-    day: day,
-    date: dateValue,
-    details: `Overrode slot ${startTime}–${endTime} with ${override.subject?.name || 'Self study'} (${override.faculty?.name || 'TBA'})`,
-  });
-  return res.status(201).json({ success: true, data: formatOverride(override) });
+      if (!classRoom) {
+        const err = new Error('Your assigned class is unavailable');
+        err.status = 403;
+        err.code = 'FORBIDDEN';
+        throw err;
+      }
+      if (subjectId && !subject) {
+        const err = new Error('Subject not found');
+        err.status = 400;
+        err.code = 'VALIDATION_ERROR';
+        err.fields = { subjectId: 'Choose an existing subject' };
+        throw err;
+      }
+      if (facultyId && !faculty) {
+        const err = new Error('Faculty member not found');
+        err.status = 400;
+        err.code = 'VALIDATION_ERROR';
+        err.fields = { facultyId: 'Choose an existing faculty member' };
+        throw err;
+      }
+      if (batchBFacultyId && !batchBFaculty) {
+        const err = new Error('Batch B Faculty member not found');
+        err.status = 400;
+        err.code = 'VALIDATION_ERROR';
+        err.fields = { batchBFacultyId: 'Choose an existing faculty member' };
+        throw err;
+      }
+
+      const proposed = { startTime, endTime };
+      if (!recurringSlots.some((slot) => timesOverlap(proposed, slot))) {
+        const err = new Error('Override must overlap an existing timetable slot');
+        err.status = 400;
+        err.code = 'INVALID_OVERRIDE';
+        throw err;
+      }
+      if (existingOverrides.some((ov) => timesOverlap(proposed, ov))) {
+        const err = new Error('This override conflicts with an existing override for the class and date');
+        err.status = 409;
+        err.code = 'OVERRIDE_CONFLICT';
+        throw err;
+      }
+
+      if (subject && subject.isBreak && (facultyId || batchBFacultyId)) {
+        const err = new Error('Break sessions cannot have faculty assigned');
+        err.status = 400;
+        err.code = 'BREAK_HAS_FACULTY';
+        throw err;
+      }
+
+      const facultyIds = [facultyId, batchBFacultyId].filter(Boolean);
+      let effectiveOtherSlots = [];
+      if (facultyIds.length > 0) {
+        const yearFilter = sameAcademicYearWhere(classRoom.academicYear);
+        const [otherRecurringSlots, otherDateOverrides] = await Promise.all([
+          tx.timetableSlot.findMany({
+            where: { classId: { not: req.user.classId }, day, ...yearFilter },
+            include: { class: true, subject: true, faculty: true, batchBFaculty: true },
+          }),
+          tx.timetableOverride.findMany({
+            where: { classId: { not: req.user.classId }, date, ...yearFilter },
+            include: { class: true, subject: true, faculty: true, batchBFaculty: true },
+          }),
+        ]);
+        effectiveOtherSlots = buildEffectiveDateSlots({
+          recurringSlots: otherRecurringSlots,
+          overrides: otherDateOverrides,
+          day,
+        });
+      }
+
+      const faculties = {};
+      if (faculty) faculties[faculty.id] = faculty;
+      if (batchBFaculty) faculties[batchBFaculty.id] = batchBFaculty;
+
+      assertNoClashes({
+        candidateSlots: [{
+          classId: req.user.classId,
+          day,
+          startTime,
+          endTime,
+          subjectId,
+          facultyId,
+          batchBFacultyId,
+        }],
+        existingSlots: effectiveOtherSlots,
+        references: {
+          classes: { [classRoom.id]: classRoom },
+          subjects: subject ? { [subject.id]: subject } : {},
+          faculties,
+        },
+      });
+
+      return tx.timetableOverride.create({
+        data: { classId: req.user.classId, date, startTime, endTime, room, subjectId, facultyId, batchBFacultyId },
+        include: { subject: true, faculty: true, batchBFaculty: true, class: true },
+      });
+    });
+
+    logger.audit('OVERRIDE_CREATED', { overrideId: override.id, classId: override.classId, date: dateValue, startTime, endTime, crUserId: req.user.id });
+    await recordLog({
+      action: 'TIMETABLE_OVERWRITE',
+      performedBy: req.user?.username || 'CR',
+      year: override.class?.year,
+      branch: override.class?.branch,
+      section: override.class?.section,
+      day,
+      date: dateValue,
+      details: `Overrode slot ${startTime}–${endTime} with ${override.subject?.name || 'Self study'} (${override.faculty?.name || 'TBA'})`,
+    });
+    return res.status(201).json({ success: true, data: formatOverride(override) });
+  } catch (err) {
+    if (err.name === 'ClashError' || err.code === 'CLASH_DETECTED') {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'CLASH_DETECTED', message: err.message, clashes: err.clashes || [] },
+      });
+    }
+    if (err.status) {
+      return res.status(err.status).json({
+        success: false,
+        error: { code: err.code || 'VALIDATION_ERROR', message: err.message, ...(err.fields ? { fields: err.fields } : {}) },
+      });
+    }
+    throw err;
+  }
 }
 
 async function deleteOverride(req, res) {

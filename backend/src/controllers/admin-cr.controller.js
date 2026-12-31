@@ -81,6 +81,13 @@ async function createCR(req, res) {
 
   const { username, password, role, classId, facultyId, isActive } = parsed.data;
 
+  if (role === 'HOD' && req.user.role !== 'ADMIN') {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'Only administrators can manage HOD accounts' },
+    });
+  }
+
   const existingUser = await prisma.user.findUnique({ where: { username } });
   if (existingUser) {
     return res.status(409).json({ success: false, error: { code: 'USERNAME_EXISTS', message: 'Username is already in use' } });
@@ -107,6 +114,7 @@ async function createCR(req, res) {
     data: {
       username,
       passwordHash: await hashPassword(password),
+      mustChangePassword: true,
       role,
       classId: resolvedClassId,
       facultyId: resolvedFacultyId,
@@ -139,6 +147,13 @@ async function updateCR(req, res) {
   const data = { ...parsed.data };
   const targetRole = data.role || current.role;
 
+  if ((current.role === 'HOD' || targetRole === 'HOD') && req.user.role !== 'ADMIN') {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'Only administrators can manage HOD accounts' },
+    });
+  }
+
   if (data.username && data.username !== current.username) {
     const existingUser = await prisma.user.findUnique({ where: { username: data.username } });
     if (existingUser) {
@@ -148,6 +163,8 @@ async function updateCR(req, res) {
 
   if (data.password) {
     data.passwordHash = await hashPassword(data.password);
+    data.tokenVersion = { increment: 1 };
+    data.mustChangePassword = id !== req.user.id;
     delete data.password;
   }
 
@@ -201,6 +218,12 @@ async function assignCRClass(req, res) {
   if (!current) {
     return res.status(404).json({ success: false, error: { code: 'ACCOUNT_NOT_FOUND', message: 'Account not found' } });
   }
+  if (current.role === 'HOD' && req.user.role !== 'ADMIN') {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'Only administrators can manage HOD accounts' },
+    });
+  }
 
   if (parsed.data.classId && !(await prisma.classRoom.findUnique({ where: { id: parsed.data.classId } }))) {
     return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Class not found', fields: { classId: 'Choose an existing class' } } });
@@ -220,8 +243,15 @@ async function deleteCR(req, res) {
   const id = parseId(req, res);
   if (!id) return undefined;
 
-  if (!(await getManagedAccount(id))) {
+  const current = await getManagedAccount(id);
+  if (!current) {
     return res.status(404).json({ success: false, error: { code: 'ACCOUNT_NOT_FOUND', message: 'Account not found' } });
+  }
+  if (current.role === 'HOD' && req.user.role !== 'ADMIN') {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'Only administrators can manage HOD accounts' },
+    });
   }
 
   await prisma.user.delete({ where: { id } });

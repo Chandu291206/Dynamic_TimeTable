@@ -32,7 +32,6 @@ function isAllowedGrietUrl(rawUrl) {
 
 /**
  * Downloads an image buffer from a remote HTTP or HTTPS URL.
- * Automatically accepts unverified TLS certificates (common for college subdomains).
  * Enforces size limits, safe raster image MIME types, and allowlisted redirects.
  */
 function fetchImageBuffer(url, { timeoutMs = 8000, maxRedirects = 3, maxBytes = MAX_IMAGE_BYTES, enforceGrietDomain = true } = {}) {
@@ -61,10 +60,6 @@ function fetchImageBuffer(url, { timeoutMs = 8000, maxRedirects = 3, maxBytes = 
         },
         timeout: timeoutMs,
       };
-
-      if (isHttps) {
-        options.rejectUnauthorized = false; // College servers often have invalid or unverified TLS certificates
-      }
 
       const req = client.request(options, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {

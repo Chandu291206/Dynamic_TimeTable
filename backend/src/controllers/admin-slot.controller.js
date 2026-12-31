@@ -12,6 +12,7 @@ const {
   getLiveClashesReport,
 } = require('../services/clash.service');
 const logger = require('../utils/logger');
+const { todayAsIsoDate } = require('../utils/dates');
 
 const idSchema = z.coerce.number().int().positive();
 
@@ -115,7 +116,7 @@ async function create(req, res, next) {
       branch: slot.class?.branch,
       section: slot.class?.section,
       day: slot.day,
-      date: new Date().toISOString().slice(0, 10),
+      date: todayAsIsoDate(),
       details: `Added slot ${slot.startTime}–${slot.endTime} (${slot.subject?.name || 'No subject'} / ${slot.faculty?.name || 'TBA'}) for ${slot.class ? classLabel(slot.class) : 'Class'}`,
     });
 
@@ -203,7 +204,7 @@ async function update(req, res, next) {
       branch: slot.class?.branch,
       section: slot.class?.section,
       day: slot.day,
-      date: new Date().toISOString().slice(0, 10),
+      date: todayAsIsoDate(),
       details: `Updated slot ${slot.startTime}–${slot.endTime} (${slot.subject?.name || 'No subject'} / ${slot.faculty?.name || 'TBA'}) for ${slot.class ? classLabel(slot.class) : 'Class'}`,
     });
 
@@ -247,7 +248,7 @@ async function remove(req, res) {
     branch: existing.class?.branch,
     section: existing.class?.section,
     day: existing.day,
-    date: new Date().toISOString().slice(0, 10),
+    date: todayAsIsoDate(),
     details: `Removed slot ${existing.startTime}–${existing.endTime} (${existing.subject?.name || 'No subject'}) from ${existing.class ? classLabel(existing.class) : 'Class'}`,
   });
   return res.status(204).send();
@@ -255,7 +256,8 @@ async function remove(req, res) {
 
 async function conflictsReport(req, res, next) {
   try {
-    const data = await getLiveClashesReport();
+    const academicYear = req.query.academicYear || null;
+    const data = await getLiveClashesReport({ academicYear });
     return res.json({ success: true, data });
   } catch (err) {
     return next(err);
@@ -265,7 +267,8 @@ async function conflictsReport(req, res, next) {
 async function facultyBusyMap(req, res, next) {
   try {
     const excludeClassId = req.query.excludeClassId ? Number(req.query.excludeClassId) : null;
-    const data = await getFacultyBusyMap({ excludeClassId });
+    const academicYear = req.query.academicYear || null;
+    const data = await getFacultyBusyMap({ excludeClassId, academicYear });
     return res.json({ success: true, data });
   } catch (err) {
     return next(err);

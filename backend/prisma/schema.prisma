@@ -155,13 +155,15 @@ model TimetableOverride {
 }
 
 model User {
-  id            Int                  @id @default(autoincrement())
-  username      String               @unique
-  passwordHash  String
-  role          UserRole
-  isActive      Boolean              @default(true)
-  classId       Int?
-  facultyId     Int?
+  id                 Int              @id @default(autoincrement())
+  username           String           @unique
+  passwordHash       String
+  role               UserRole
+  isActive           Boolean          @default(true)
+  mustChangePassword Boolean          @default(false)
+  tokenVersion       Int              @default(0)
+  classId            Int?
+  facultyId          Int?
   createdAt     DateTime             @default(now())
   updatedAt     DateTime             @updatedAt
   class         ClassRoom?           @relation(fields: [classId], references: [id], onDelete: SetNull)

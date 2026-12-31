@@ -1,3 +1,4 @@
+require('../test/helpers/test-db');
 const app = require('../src/app');
 const prisma = require('../src/config/database');
 

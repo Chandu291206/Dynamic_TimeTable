@@ -1,7 +1,7 @@
 const jwt = require('jsonwebtoken');
 const prisma = require('../config/database');
 const { jwtSecret, jwtExpiresIn } = require('../config/env');
-const { verifyPassword } = require('../utils/password');
+const { hashPassword, verifyPassword } = require('../utils/password');
 
 function safeUser(user) {
   return {
@@ -10,14 +10,24 @@ function safeUser(user) {
     role: user.role,
     classId: user.classId,
     facultyId: user.facultyId || null,
+    mustChangePassword: Boolean(user.mustChangePassword),
   };
 }
 
 function createToken(user) {
-  return jwt.sign({ role: user.role, classId: user.classId, facultyId: user.facultyId || null }, jwtSecret, {
-    subject: String(user.id),
-    expiresIn: jwtExpiresIn,
-  });
+  return jwt.sign(
+    {
+      role: user.role,
+      classId: user.classId,
+      facultyId: user.facultyId || null,
+      tokenVersion: user.tokenVersion ?? 0,
+    },
+    jwtSecret,
+    {
+      subject: String(user.id),
+      expiresIn: jwtExpiresIn,
+    },
+  );
 }
 
 async function login(username, password) {
@@ -26,9 +36,31 @@ async function login(username, password) {
   return { token: createToken(user), user: safeUser(user) };
 }
 
-async function getActiveUser(id) {
+async function getActiveUser(id, tokenVersion) {
   const user = await prisma.user.findUnique({ where: { id } });
-  return user && user.isActive ? safeUser(user) : null;
+  if (!user || !user.isActive) return null;
+  if (tokenVersion !== undefined && (user.tokenVersion ?? 0) !== tokenVersion) return null;
+  if (tokenVersion === undefined && (user.tokenVersion ?? 0) > 0) return null;
+  return safeUser(user);
 }
 
-module.exports = { login, getActiveUser, safeUser };
+async function changePassword(userId, currentPassword, newPassword) {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user || !user.isActive) return { error: 'ACCOUNT_UNAVAILABLE' };
+
+  const valid = await verifyPassword(currentPassword, user.passwordHash);
+  if (!valid) return { error: 'INVALID_PASSWORD' };
+
+  const updated = await prisma.user.update({
+    where: { id: userId },
+    data: {
+      passwordHash: await hashPassword(newPassword),
+      mustChangePassword: false,
+      tokenVersion: { increment: 1 },
+    },
+  });
+
+  return { token: createToken(updated), user: safeUser(updated) };
+}
+
+module.exports = { login, getActiveUser, changePassword, safeUser };

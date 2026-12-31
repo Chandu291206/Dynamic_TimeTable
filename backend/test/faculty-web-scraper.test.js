@@ -14,6 +14,7 @@ const {
   parseStaffPhpDirectory,
   findMatchesForFaculty,
   mergeMatchedRecords,
+  scrapeAndUpdateFaculty,
 } = require('../src/services/faculty-web-scraper.service');
 
 describe('Faculty Web Scraper Service', () => {
@@ -277,5 +278,65 @@ describe('Faculty Web Scraper Service', () => {
     const matches = findMatchesForFaculty(dbFacultyWithZero, scrapedList);
     assert.equal(matches.length, 1);
     assert.equal(matches[0].staffId, '486');
+  });
+
+  it('preserves edited name and stored photo while filling only empty fields (treating "Faculty" designation as empty)', async () => {
+    const storedPhoto = Buffer.from([0xff, 0xd8, 0xff]);
+    const existingRecord = {
+      id: 77,
+      name: 'Custom Edited Name',
+      staffId: '1818',
+      designation: 'Faculty',
+      email: null,
+      department: 'CSE',
+      qualification: '',
+      imageData: storedPhoto,
+      imageMimeType: 'image/jpeg',
+      imageSourceUrl: null,
+      profileSourceUrl: null,
+    };
+
+    let capturedUpdate = null;
+    const fakeDb = {
+      faculty: {
+        findMany: async () => [existingRecord],
+        update: async ({ data }) => {
+          capturedUpdate = data;
+          return { ...existingRecord, ...data };
+        },
+      },
+    };
+
+    const fakeDirectory = async () => [
+      {
+        name: 'Directory Name',
+        staffId: '1818',
+        designation: 'Associate Professor',
+        email: 'faculty@griet.ac.in',
+        department: 'IT',
+        qualification: 'Ph.D',
+        imageSourceUrl: 'http://www.cse.griet.ac.in/images/pic.jpg',
+        profileSourceUrl: 'http://www.cse.griet.ac.in/profile.html',
+      },
+    ];
+
+    await scrapeAndUpdateFaculty({
+      db: fakeDb,
+      fetchDirectory: fakeDirectory,
+      inspectProfile: async () => ({}),
+    });
+
+    assert.ok(capturedUpdate);
+    // Edited name, non-empty department, and stored photo survive
+    assert.equal(capturedUpdate.name, undefined);
+    assert.equal(capturedUpdate.department, undefined);
+    assert.equal(capturedUpdate.imageData, undefined);
+    assert.equal(capturedUpdate.imageMimeType, undefined);
+    assert.equal(capturedUpdate.imageSourceUrl, undefined);
+    // Empty fields ("Faculty" designation, null email, empty qualification, empty profileSourceUrl) are filled
+    assert.equal(capturedUpdate.designation, 'Associate Professor');
+    assert.equal(capturedUpdate.email, 'faculty@griet.ac.in');
+    assert.equal(capturedUpdate.qualification, 'Ph.D');
+    assert.equal(capturedUpdate.profileSourceUrl, 'http://www.cse.griet.ac.in/profile.html');
   });
 });

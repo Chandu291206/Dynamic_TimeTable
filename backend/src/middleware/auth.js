@@ -35,7 +35,7 @@ async function authenticateJWT(req, res, next) {
     const userId = Number(claims.sub);
     if (!Number.isInteger(userId) || userId <= 0) return unauthorized(res, 'Invalid authentication token');
 
-    const user = await authService.getActiveUser(userId);
+    const user = await authService.getActiveUser(userId, claims.tokenVersion);
     if (!user) return unauthorized(res, 'Account is unavailable');
     req.user = user;
     return next();

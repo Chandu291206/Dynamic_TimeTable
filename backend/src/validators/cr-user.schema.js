@@ -5,7 +5,7 @@ const managedRoleSchema = z.enum(['CR', 'FACULTY', 'HOD']);
 
 const createCRSchema = z.object({
   username: z.string().trim().min(3).max(100),
-  password: z.string().min(6).max(200),
+  password: z.string().min(10, 'Password must be at least 10 characters').max(200),
   role: managedRoleSchema.optional().default('CR'),
   classId: nullableIdSchema.optional().default(null),
   facultyId: nullableIdSchema.optional().default(null),
@@ -29,7 +29,7 @@ const createCRSchema = z.object({
 
 const updateCRSchema = z.object({
   username: z.string().trim().min(3).max(100).optional(),
-  password: z.string().min(6).max(200).optional(),
+  password: z.string().min(10, 'Password must be at least 10 characters').max(200).optional(),
   role: managedRoleSchema.optional(),
   classId: nullableIdSchema.optional(),
   facultyId: nullableIdSchema.optional(),

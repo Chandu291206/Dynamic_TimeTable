@@ -38,21 +38,30 @@ async function main() {
   const { classRoom, importedSlotsCount } = await importTimetableJson(cse1Data, { db: prisma });
   console.log(`Imported canonical timetable for ${cse1Data.branch} (${importedSlotsCount} slots).`);
 
-  const crPasswordHash = await bcrypt.hash(process.env.CR_INITIAL_PASSWORD || 'crpass', 12);
-  await prisma.user.upsert({
-    where: { username: process.env.CR_INITIAL_USERNAME || 'cr1' },
-    update: { role: UserRole.CR, classId: classRoom.id, isActive: true, passwordHash: crPasswordHash },
-    create: { username: process.env.CR_INITIAL_USERNAME || 'cr1', passwordHash: crPasswordHash, role: UserRole.CR, classId: classRoom.id },
-  });
+  const crUsername = process.env.CR_INITIAL_USERNAME;
+  const crPassword = process.env.CR_INITIAL_PASSWORD;
+  const adminUsername = process.env.ADMIN_USERNAME;
+  const adminPassword = process.env.ADMIN_PASSWORD;
 
-  if (!process.env.ADMIN_USERNAME || !process.env.ADMIN_PASSWORD) {
+  if (!crUsername || !crPassword) {
+    throw new Error('CR_INITIAL_USERNAME and CR_INITIAL_PASSWORD must be set before seeding.');
+  }
+  if (!adminUsername || !adminPassword) {
     throw new Error('ADMIN_USERNAME and ADMIN_PASSWORD must be set before seeding.');
   }
-  const adminPasswordHash = await bcrypt.hash(process.env.ADMIN_PASSWORD, 12);
+
+  const crPasswordHash = await bcrypt.hash(crPassword, 12);
   await prisma.user.upsert({
-    where: { username: process.env.ADMIN_USERNAME },
-    update: { role: UserRole.ADMIN, classId: null, isActive: true, passwordHash: adminPasswordHash },
-    create: { username: process.env.ADMIN_USERNAME, passwordHash: adminPasswordHash, role: UserRole.ADMIN },
+    where: { username: crUsername },
+    update: { role: UserRole.CR, classId: classRoom.id, isActive: true },
+    create: { username: crUsername, passwordHash: crPasswordHash, role: UserRole.CR, classId: classRoom.id },
+  });
+
+  const adminPasswordHash = await bcrypt.hash(adminPassword, 12);
+  await prisma.user.upsert({
+    where: { username: adminUsername },
+    update: { role: UserRole.ADMIN, classId: null, isActive: true },
+    create: { username: adminUsername, passwordHash: adminPasswordHash, role: UserRole.ADMIN },
   });
 
   console.log('Seed complete: canonical class, periods, courses, timetable, CR, and administrator created.');

@@ -646,9 +646,22 @@ function mergeMatchedRecords(matches) {
   return merged;
 }
 
-async function scrapeAndUpdateFaculty({ facultyId = null } = {}) {
+function isEmptyField(val) {
+  return val === null || val === undefined || String(val).trim() === '';
+}
+
+function isEmptyDesignation(val) {
+  return isEmptyField(val) || String(val).trim().toLowerCase() === 'faculty';
+}
+
+async function scrapeAndUpdateFaculty({
+  facultyId = null,
+  db = prisma,
+  fetchDirectory = fetchDirectoryFaculty,
+  inspectProfile = inspectProfileForDetails,
+} = {}) {
   const where = facultyId ? { id: Number(facultyId) } : {};
-  const facultyInDb = await prisma.faculty.findMany({ where });
+  const facultyInDb = await db.faculty.findMany({ where });
 
   if (facultyInDb.length === 0) {
     return {
@@ -662,7 +675,7 @@ async function scrapeAndUpdateFaculty({ facultyId = null } = {}) {
     };
   }
 
-  const scrapedList = await fetchDirectoryFaculty();
+  const scrapedList = await fetchDirectory();
   let matchedCount = 0;
   let updatedCount = 0;
   let imageUrlsAssigned = 0;
@@ -692,16 +705,15 @@ async function scrapeAndUpdateFaculty({ facultyId = null } = {}) {
     const isPdfProfile = Boolean(finalProfileUrl && finalProfileUrl.toLowerCase().endsWith('.pdf'));
 
     // If profile is an HTML page (not PDF), inspect it for deeper image/designation details if missing
-    if (finalProfileUrl && !isPdfProfile && (!finalImageUrl || !extractedDesig || extractedDesig.toLowerCase() === 'faculty')) {
-      const deepDetails = await inspectProfileForDetails(finalProfileUrl, fac.staffId);
+    if (finalProfileUrl && !isPdfProfile && (!finalImageUrl || isEmptyDesignation(extractedDesig))) {
+      const deepDetails = await inspectProfile(finalProfileUrl, fac.staffId);
       if (deepDetails.mismatch) {
-        // Discard image from mismatched profile and log issue
         logger.warn(`Discarding profile image for ${fac.name} due to staffId mismatch on profile page`);
       } else {
         if (!finalImageUrl && deepDetails.imageUrl) {
           finalImageUrl = deepDetails.imageUrl;
         }
-        if ((!extractedDesig || extractedDesig.toLowerCase() === 'faculty') && deepDetails.designation) {
+        if (isEmptyDesignation(extractedDesig) && deepDetails.designation) {
           extractedDesig = deepDetails.designation;
         }
       }
@@ -719,33 +731,44 @@ async function scrapeAndUpdateFaculty({ facultyId = null } = {}) {
       });
     }
 
-    if (finalImageUrl && (!fac.imageSourceUrl || fac.imageSourceUrl !== finalImageUrl)) {
-      imageUrlsAssigned += 1;
-    }
-
-    // Only update URLs, text attributes and metadata.
-    // Ensure binary imageData is completely removed / set to null per requirement.
     const updateData = {
-      profileSourceUrl: finalProfileUrl || fac.profileSourceUrl,
-      imageSourceUrl: finalImageUrl || fac.imageSourceUrl,
-      imageData: null,
-      imageMimeType: null,
       lastScrapedAt: new Date(),
     };
 
-    // Correct faculty name to official directory spelling when matched by staffId
-    if (matched.name && matched.name.trim() && fac.name !== matched.name.trim()) {
-      updateData.name = matched.name.trim();
-      logger.info(`Corrected faculty name for ID ${fac.staffId || matched.staffId}: "${fac.name}" -> "${matched.name.trim()}"`);
+    if (isEmptyField(fac.profileSourceUrl) && finalProfileUrl) {
+      updateData.profileSourceUrl = finalProfileUrl;
     }
 
-    if (matched.email && (!fac.email || fac.email !== matched.email)) updateData.email = matched.email;
-    if (extractedDesig) updateData.designation = extractedDesig;
-    if (matched.department && (!fac.department || fac.department !== matched.department)) updateData.department = matched.department;
-    if (matched.qualification && (!fac.qualification || fac.qualification !== matched.qualification)) updateData.qualification = matched.qualification;
-    if (matched.staffId && !fac.staffId) updateData.staffId = matched.staffId;
+    // Fill the image URL only when there is neither a URL nor a stored photo
+    const hasStoredPhoto = Boolean(fac.imageData);
+    if (!hasStoredPhoto && finalImageUrl && isEmptyField(fac.imageSourceUrl)) {
+      updateData.imageSourceUrl = finalImageUrl;
+      updateData.imageData = null;
+      updateData.imageMimeType = null;
+      imageUrlsAssigned += 1;
+    }
 
-    await prisma.faculty.update({
+    // Fill only empty text fields (treat designation "Faculty" as empty)
+    if (isEmptyField(fac.name) && matched.name && matched.name.trim()) {
+      updateData.name = matched.name.trim();
+    }
+    if (isEmptyField(fac.email) && matched.email && matched.email.trim()) {
+      updateData.email = matched.email.trim();
+    }
+    if (isEmptyDesignation(fac.designation) && !isEmptyDesignation(extractedDesig)) {
+      updateData.designation = extractedDesig.trim();
+    }
+    if (isEmptyField(fac.department) && matched.department && matched.department.trim()) {
+      updateData.department = matched.department.trim();
+    }
+    if (isEmptyField(fac.qualification) && matched.qualification && matched.qualification.trim()) {
+      updateData.qualification = matched.qualification.trim();
+    }
+    if (isEmptyField(fac.staffId) && matched.staffId) {
+      updateData.staffId = matched.staffId;
+    }
+
+    await db.faculty.update({
       where: { id: fac.id },
       data: updateData,
     });
@@ -754,12 +777,10 @@ async function scrapeAndUpdateFaculty({ facultyId = null } = {}) {
     details.push({
       id: fac.id,
       name: updateData.name || fac.name,
-      previousName: updateData.name ? fac.name : undefined,
-      nameUpdated: Boolean(updateData.name && updateData.name !== fac.name),
-      staffId: fac.staffId || matched.staffId,
+      staffId: updateData.staffId || fac.staffId,
       matched: true,
-      profileSourceUrl: updateData.profileSourceUrl,
-      imageSourceUrl: updateData.imageSourceUrl,
+      profileSourceUrl: updateData.profileSourceUrl || fac.profileSourceUrl,
+      imageSourceUrl: updateData.imageSourceUrl || fac.imageSourceUrl,
       isPdfProfile,
       email: updateData.email || fac.email,
       designation: updateData.designation || fac.designation,

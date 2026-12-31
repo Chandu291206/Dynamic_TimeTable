@@ -1,9 +1,8 @@
-const path = require('node:path');
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+require('../helpers/test-db');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const app = require('../src/app');
-const { resolveSlotRoom } = require('../src/utils/room-resolver');
+const app = require('../../src/app');
+const { resolveSlotRoom } = require('../../src/utils/room-resolver');
 
 let server;
 let baseUrl;
@@ -28,6 +27,12 @@ async function jsonFetch(path, options = {}) {
   return { status: response.status, body, headers: response.headers };
 }
 
+function extractTokenCookie(headers) {
+  const setCookie = headers.get('set-cookie') || '';
+  const match = setCookie.match(/token=([^;]+)/);
+  return match ? match[1] : null;
+}
+
 before(async () => {
   server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -40,7 +45,7 @@ before(async () => {
       password: process.env.ADMIN_PASSWORD || 'adminpass',
     },
   });
-  adminToken = adminLoginRes.body?.data?.token;
+  adminToken = extractTokenCookie(adminLoginRes.headers);
 });
 
 after(async () => {

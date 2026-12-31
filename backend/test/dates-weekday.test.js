@@ -75,6 +75,11 @@ test('todayAsIsoDate produces valid YYYY-MM-DD string', () => {
   assert.ok(parseDate(today));
 });
 
+test('todayAsIsoDate uses Asia/Kolkata (19:00 UTC returns the next IST day)', () => {
+  const utc1900 = new Date('2026-12-30T19:00:00.000Z');
+  assert.equal(todayAsIsoDate(utc1900), '2026-12-31');
+});
+
 test('weekly range: Monday to Saturday span matches 6 teaching days', () => {
   // Reference date: Wednesday 2026-10-07
   const ref = parseDate('2026-10-07');

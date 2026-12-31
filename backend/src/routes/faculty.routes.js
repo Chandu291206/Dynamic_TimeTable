@@ -4,6 +4,7 @@ const { authenticateJWT, requireFaculty } = require('../middleware/auth');
 
 router.use(authenticateJWT, requireFaculty);
 router.get('/dashboard', controller.dashboard);
+router.get('/calendar.ics', controller.exportCalendarIcs);
 router.post('/scrape-profile', controller.scrapeMyProfile);
 
 module.exports = router;

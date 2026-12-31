@@ -4,6 +4,7 @@ const { parseDate, getTimetableDay, todayAsIsoDate } = require('../utils/dates')
 const { applyOverrides } = require('../services/override.service');
 const { classLabel, buildClassElectiveMap, resolveElectiveTag } = require('../services/timetable.service');
 const { resolveSlotRoom } = require('../utils/room-resolver');
+const { latestClasses } = require('../utils/identity');
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -65,7 +66,7 @@ async function getLiveMonitor(req, res, next) {
     const dayName = isCollegeDay ? DAY_NAMES[dayIndex] : 'Sunday';
 
     // Fetch classes, periods, slots for this day, and active overrides
-    const [classes, periods, slots, overrides] = await Promise.all([
+    const [allYearClasses, periods, daySlots, dayOverrides] = await Promise.all([
       prisma.classRoom.findMany({
         where: yearFilter !== 'ALL' ? { year: Number(yearFilter) } : undefined,
         orderBy: [{ year: 'asc' }, { branch: 'asc' }, { section: 'asc' }],
@@ -104,6 +105,12 @@ async function getLiveMonitor(req, res, next) {
           })
         : Promise.resolve([]),
     ]);
+
+    // Superseded academic years must not show as live
+    const classes = latestClasses(allYearClasses);
+    const currentIds = new Set(classes.map((c) => c.id));
+    const slots = daySlots.filter((s) => currentIds.has(s.classId));
+    const overrides = dayOverrides.filter((o) => currentIds.has(o.classId));
 
     const liveSessions = [];
     const upcomingSessionsByClass = {};
@@ -274,7 +281,7 @@ async function getMasterMatrix(req, res, next) {
     const queryDate = req.query.date || istDate;
     const parsedDate = parseDate(queryDate) || new Date();
 
-    const [classes, periods, allSlots, allOverrides] = await Promise.all([
+    const [allYearClasses, periods, allSlots, allOverrides] = await Promise.all([
       prisma.classRoom.findMany({
         where: yearFilter !== 'ALL' ? { year: Number(yearFilter) } : undefined,
         orderBy: [{ year: 'asc' }, { branch: 'asc' }, { section: 'asc' }],
@@ -308,6 +315,8 @@ async function getMasterMatrix(req, res, next) {
         },
       }),
     ]);
+
+    const classes = latestClasses(allYearClasses);
 
     // Group slots and overrides by classId
     const slotsByClass = new Map();

@@ -5,8 +5,11 @@ const { resolveSlotRoom } = require('../utils/room-resolver');
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+const ROMAN_YEAR = { 1: 'I Year', 2: 'II Year', 3: 'III Year', 4: 'IV Year' };
+
 function classLabel(classRoom) {
-  return `Y${classRoom.year} - ${classRoom.branch} - ${classRoom.section}`;
+  const yearText = ROMAN_YEAR[classRoom.year] || `Year ${classRoom.year}`;
+  return `${yearText} · ${classRoom.branch} ${classRoom.section}`.trim();
 }
 
 function extractElectiveTag(text) {
@@ -144,11 +147,9 @@ function resolveSlotWithCourseFallback(slot, override, electiveMap, courseFallba
           : {
             id: null,
             name: fallback.facultyInfo.name,
-            staffId: fallback.facultyInfo.staffId || null,
             designation: null,
             department: null,
             qualification: null,
-            email: null,
             profileSourceUrl: null,
             imageSourceUrl: null,
             imageUrl: null,
@@ -181,11 +182,9 @@ function facultyPayload(faculty) {
   return {
     id: faculty.id,
     name: faculty.name,
-    staffId: faculty.staffId,
     designation: faculty.designation,
     department: faculty.department,
     qualification: faculty.qualification,
-    email: faculty.email,
     profileSourceUrl: faculty.profileSourceUrl,
     imageSourceUrl: faculty.imageSourceUrl,
     imageUrl: faculty.imageSourceUrl || (faculty.imageData ? `/api/faculty/${faculty.id}/image` : null),
@@ -331,7 +330,7 @@ async function getWeeklyTimetable(classId, referenceDate) {
 
   // Extract distinct courses and faculty directory
   const courseMap = new Map();
-  function registerCourse(subj, fac) {
+  function registerCourse(subj, fac, facB) {
     if (!subj || subj.isBreak || subj.code === 'LUNCH') return;
     const key = subj.code || String(subj.id);
     const existing = courseMap.get(key);
@@ -341,27 +340,24 @@ async function getWeeklyTimetable(classId, referenceDate) {
         code: subj.code,
         name: subj.name,
         faculty: fac ? facultyPayload(fac) : null,
+        batchBFaculty: facB ? facultyPayload(facB) : null,
       });
-    } else if (!existing.faculty && fac) {
-      existing.faculty = facultyPayload(fac);
+    } else {
+      if (!existing.faculty && fac) existing.faculty = facultyPayload(fac);
+      if (!existing.batchBFaculty && facB) existing.batchBFaculty = facultyPayload(facB);
     }
   }
-  for (const slot of allSlots) registerCourse(slot.subject, slot.faculty);
-  for (const ov of allOverrides) registerCourse(ov.subject, ov.faculty);
+  for (const slot of allSlots) registerCourse(slot.subject, slot.faculty, slot.batchBFaculty);
+  for (const ov of allOverrides) registerCourse(ov.subject, ov.faculty, ov.batchBFaculty);
   const fallbackCourses = Array.from(courseMap.values()).sort((a, b) => a.name.localeCompare(b.name));
 
   const meta = classRoom.metadata && typeof classRoom.metadata === 'object' ? classRoom.metadata : {};
   const institutionalDetails = {
-    academic_year: classRoom.academicYear || meta.academic_year || '2026-27',
+    academic_year: classRoom.academicYear || meta.academic_year || null,
     semester: classRoom.semester || meta.semester || `Year ${classRoom.year} Semester I`,
     branch: meta.branch || `${classRoom.branch} ${classRoom.section}`.trim(),
-    effective_from: classRoom.effectiveFrom || meta.effective_from || monday.toISOString().slice(0, 10),
-    classroom: meta.classroom || {
-      theory: '1302',
-      labs: {},
-      class_coordinator: 'S. Soujanya',
-      year_coordinator: 'Dr. G. R. Sakthi Dharan',
-    },
+    effective_from: classRoom.effectiveFrom || meta.effective_from || null,
+    classroom: meta.classroom || null,
     working_hours: meta.working_hours || null,
     academic_calendar: meta.academic_calendar || [],
   };
@@ -401,8 +397,11 @@ async function getWeeklyTimetable(classId, referenceDate) {
       course_name: c.course_name,
       electiveTag: electiveTag || null,
       faculty: typeof c.faculty === 'string'
-        ? { name: c.faculty, staffId: c.staff_id }
-        : (Array.isArray(c.faculty) && c.faculty[0] ? { name: c.faculty[0].name, staffId: c.faculty[0].staff_id } : null),
+        ? { name: c.faculty }
+        : (Array.isArray(c.faculty) && c.faculty[0] ? { name: c.faculty[0].name } : null),
+      batchBFaculty: Array.isArray(c.faculty) && c.faculty[1]
+        ? { name: c.faculty[1].name }
+        : null,
     };
   }) : fallbackCourses;
 
@@ -438,6 +437,7 @@ module.exports = {
   getTimetable,
   getWeeklyTimetable,
   getFacultyImage,
+  facultyPayload,
   extractElectiveTag,
   buildClassElectiveMap,
   resolveElectiveTag,

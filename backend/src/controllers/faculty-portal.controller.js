@@ -3,6 +3,13 @@ const { classLabel } = require('../services/timetable.service');
 const { resolveSlotRoom } = require('../utils/room-resolver');
 const { scrapeAndUpdateFaculty } = require('../services/faculty-web-scraper.service');
 const logger = require('../utils/logger');
+const { latestClasses } = require('../utils/identity');
+
+// Drops slots belonging to a class that has a newer academic year
+async function currentSlots(slots) {
+  const current = new Set(latestClasses(await prisma.classRoom.findMany()).map((c) => c.id));
+  return slots.filter((s) => current.has(s.classId));
+}
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -31,7 +38,7 @@ async function dashboard(req, res) {
     });
   }
 
-  const [faculty, slots, periods] = await Promise.all([
+  const [faculty, allSlots, periods] = await Promise.all([
     prisma.faculty.findUnique({ where: { id: facultyId } }),
     prisma.timetableSlot.findMany({
       where: {
@@ -55,6 +62,7 @@ async function dashboard(req, res) {
     });
   }
 
+  const slots = await currentSlots(allSlots);
   const formattedSlots = slots.map((slot) => {
     const isPrimary = slot.facultyId === facultyId;
     const isBatchB = slot.batchBFacultyId === facultyId;
@@ -141,4 +149,56 @@ async function scrapeMyProfile(req, res) {
   }
 }
 
-module.exports = { dashboard, scrapeMyProfile };
+async function exportCalendarIcs(req, res) {
+  const { parseDate, todayAsIsoDate } = require('../utils/dates');
+  const { generateIcsCalendar } = require('../utils/ics');
+  const facultyId = req.user?.facultyId;
+  if (!facultyId) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'NO_FACULTY_LINK', message: 'Your account is not linked to a faculty profile.' },
+    });
+  }
+
+  const refDate = parseDate(typeof req.query.date === 'string' ? req.query.date : todayAsIsoDate()) || parseDate(todayAsIsoDate());
+  const jsDay = refDate.getUTCDay();
+  const diffToMon = jsDay === 0 ? -6 : 1 - jsDay;
+  const monday = new Date(refDate);
+  monday.setUTCDate(refDate.getUTCDate() + diffToMon);
+
+  const [faculty, allSlots] = await Promise.all([
+    prisma.faculty.findUnique({ where: { id: facultyId } }),
+    prisma.timetableSlot.findMany({
+      where: { OR: [{ facultyId }, { batchBFacultyId: facultyId }] },
+      include: { class: true, subject: true },
+      orderBy: [{ day: 'asc' }, { startTime: 'asc' }],
+    }),
+  ]);
+
+  const slots = await currentSlots(allSlots);
+  const events = [0, 1, 2, 3].flatMap((week) => slots.map((s) => {
+    const slotDate = new Date(monday);
+    slotDate.setUTCDate(monday.getUTCDate() + week * 7 + s.day);
+    const iso = slotDate.toISOString().slice(0, 10);
+    return {
+      uid: `faculty-${facultyId}-${iso}-${s.startTime}-${s.id}@griet-timetable`,
+      date: iso,
+      startTime: s.startTime,
+      endTime: s.endTime,
+      summary: `${s.subject?.code || s.subject?.name || 'Class'} (${s.class ? classLabel(s.class) : 'Class'})`,
+      location: resolveSlotRoom(s, s.class?.metadata, DAY_NAMES[s.day]) || 'TBA',
+      description: s.subject?.name || '',
+    };
+  }));
+
+  const icsText = generateIcsCalendar({
+    title: `${faculty?.name || 'Faculty'} Timetable`,
+    events,
+  });
+
+  res.set('Content-Type', 'text/calendar; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="faculty-${facultyId}-timetable.ics"`);
+  return res.send(icsText);
+}
+
+module.exports = { dashboard, scrapeMyProfile, exportCalendarIcs };

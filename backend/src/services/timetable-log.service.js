@@ -20,18 +20,18 @@ async function recordLog({
 }) {
   try {
     const dayStr = typeof day === 'number' ? dayNumberToName(day) : (day || null);
-    await prisma.$executeRawUnsafe(
-      `INSERT INTO "TimetableLog" ("action", "performedBy", "year", "branch", "section", "day", "date", "details", "timestamp")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
-      action || 'TIMETABLE_UPDATE',
-      performedBy || 'Administrator',
-      year ? parseInt(year, 10) : null,
-      branch ? String(branch) : null,
-      section ? String(section) : null,
-      dayStr,
-      date ? String(date) : null,
-      details || null
-    );
+    await prisma.timetableLog.create({
+      data: {
+        action: action || 'TIMETABLE_UPDATE',
+        performedBy: performedBy || 'Administrator',
+        year: year ? parseInt(year, 10) : null,
+        branch: branch ? String(branch) : null,
+        section: section ? String(section) : null,
+        day: dayStr,
+        date: date ? String(date) : null,
+        details: details || null,
+      },
+    });
   } catch (err) {
     console.error('Failed to record timetable log:', err.message);
   }
@@ -39,15 +39,11 @@ async function recordLog({
 
 async function getLogs({ limit = 150, offset = 0 } = {}) {
   try {
-    const logs = await prisma.$queryRawUnsafe(
-      `SELECT "id", "action", "performedBy", "year", "branch", "section", "day", "date", "details", "timestamp"
-       FROM "TimetableLog"
-       ORDER BY "timestamp" DESC
-       LIMIT $1 OFFSET $2`,
-      limit,
-      offset
-    );
-    return logs;
+    return await prisma.timetableLog.findMany({
+      orderBy: { timestamp: 'desc' },
+      take: limit,
+      skip: offset,
+    });
   } catch (err) {
     console.error('Failed to fetch timetable logs:', err.message);
     return [];

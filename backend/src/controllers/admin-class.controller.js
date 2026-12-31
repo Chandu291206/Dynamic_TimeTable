@@ -1,9 +1,12 @@
 const { z } = require('zod');
+const { Prisma } = require('@prisma/client');
 const prisma = require('../config/database');
 const { classSchema } = require('../validators/class.schema');
 const { classLabel } = require('../services/timetable.service');
 const { recordLog } = require('../services/timetable-log.service');
 const logger = require('../utils/logger');
+const { normalizeAcademicYear, academicYearVariants } = require('../utils/identity');
+const { todayAsIsoDate } = require('../utils/dates');
 
 const idSchema = z.coerce.number().int().positive();
 
@@ -12,8 +15,15 @@ function normalizeClass(input) {
     year: input.year,
     branch: input.branch.replace(/\s+/g, ' ').toUpperCase(),
     section: input.section.replace(/\s+/g, ' ').toUpperCase(),
-    academicYear: (input.academicYear || '2026-27').replace(/\s+/g, ' ').toUpperCase(),
+    academicYear: normalizeAcademicYear(input.academicYear || '2026-27'),
   };
+}
+
+// Matches a class stored under any spelling of the same academic year
+function findSameClass({ academicYear, ...identity }) {
+  return prisma.classRoom.findFirst({
+    where: { ...identity, academicYear: { in: academicYearVariants(academicYear) } },
+  });
 }
 
 function serialize(classRoom) {
@@ -45,7 +55,7 @@ async function create(req, res) {
   const parsed = classSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid class data', fields: parsed.error.flatten().fieldErrors } });
   const data = normalizeClass(parsed.data);
-  if (await prisma.classRoom.findUnique({ where: { year_branch_section_academicYear: data } })) {
+  if (await findSameClass(data)) {
     return res.status(409).json({ success: false, error: { code: 'CLASS_EXISTS', message: 'This class already exists for this academic year' } });
   }
   const classRoom = await prisma.classRoom.create({ data });
@@ -59,7 +69,7 @@ async function update(req, res) {
   if (!parsed.success) return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid class data', fields: parsed.error.flatten().fieldErrors } });
   const data = normalizeClass(parsed.data);
   if (!(await prisma.classRoom.findUnique({ where: { id } }))) return res.status(404).json({ success: false, error: { code: 'CLASS_NOT_FOUND', message: 'Class not found' } });
-  const existing = await prisma.classRoom.findUnique({ where: { year_branch_section_academicYear: data } });
+  const existing = await findSameClass(data);
   if (existing && existing.id !== id) return res.status(409).json({ success: false, error: { code: 'CLASS_EXISTS', message: 'This class already exists for this academic year' } });
   const classRoom = await prisma.classRoom.update({ where: { id }, data });
   logger.audit('CLASS_UPDATED', { classId: classRoom.id, label: classLabel(classRoom), adminUserId: req.user.id });
@@ -105,7 +115,7 @@ async function clearTimetable(req, res) {
     prisma.timetableSlot.deleteMany({ where: { classId: id } }),
     prisma.classRoom.update({
       where: { id },
-      data: { metadata: null, effectiveFrom: null },
+      data: { metadata: Prisma.DbNull, effectiveFrom: null },
     }),
   ]);
 
@@ -124,7 +134,7 @@ async function clearTimetable(req, res) {
     branch: classRoom.branch,
     section: classRoom.section,
     day: 'All Week',
-    date: new Date().toISOString().slice(0, 10),
+    date: todayAsIsoDate(),
     details: `Cleared timetable for ${classLabel(classRoom)} (${deletedSlots.count} slots, ${deletedOverrides.count} overrides removed)`,
   });
 
@@ -158,7 +168,8 @@ async function uploadTimetable(req, res) {
     });
   }
 
-  const { validateTimetableJson, importTimetableJson } = require('../services/timetable-json.service');
+  const { validateTimetableJson, importWithin, findDuplicateClasses } = require('../services/timetable-json.service');
+  const { acquireClashLock } = require('../services/clash.service');
 
   const isBatch = Array.isArray(payload);
   const items = isBatch ? payload : [payload];
@@ -195,10 +206,36 @@ async function uploadTimetable(req, res) {
     });
   }
 
+  const duplicateClasses = findDuplicateClasses(validatedItems);
+  if (duplicateClasses.length > 0) {
+    return res.status(400).json({
+      success: false,
+      error: {
+        code: 'DUPLICATE_CLASS',
+        message: `The same class appears more than once: ${duplicateClasses.join(', ')}`,
+      },
+    });
+  }
+
   try {
-    const results = [];
-    for (const validItem of validatedItems) {
-      const { classRoom, importedSlotsCount } = await importTimetableJson(validItem, { db: prisma });
+    const results = await prisma.$transaction(
+      async (tx) => {
+        await acquireClashLock(tx);
+        const batchResults = [];
+        for (const validItem of validatedItems) {
+          const { classRoom, importedSlotsCount } = await importWithin(tx, validItem);
+          batchResults.push({
+            classRoom,
+            importedSlotsCount,
+            effectiveFrom: validItem.effective_from,
+          });
+        }
+        return batchResults;
+      },
+      { maxWait: 10000, timeout: 60000 },
+    );
+
+    for (const { classRoom, importedSlotsCount, effectiveFrom } of results) {
       logger.audit('TIMETABLE_IMPORTED', {
         classId: classRoom.id,
         label: classLabel(classRoom),
@@ -213,11 +250,9 @@ async function uploadTimetable(req, res) {
         branch: classRoom.branch,
         section: classRoom.section,
         day: 'All Week',
-        date: validItem.effective_from || new Date().toISOString().slice(0, 10),
+        date: effectiveFrom || todayAsIsoDate(),
         details: `Uploaded & synchronized timetable (${importedSlotsCount} sessions scheduled) for ${classLabel(classRoom)}`,
       });
-
-      results.push({ classRoom, importedSlotsCount });
     }
 
     if (isBatch) {
@@ -246,12 +281,58 @@ async function uploadTimetable(req, res) {
         },
       });
     }
+    if (err.status === 400 || err.statusCode === 400) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: err.code || 'VALIDATION_ERROR',
+          message: err.message,
+          ...(err.validationErrors ? { fields: err.validationErrors } : {}),
+        },
+      });
+    }
     logger.error('Failed to import timetable', { error: err.message, stack: err.stack });
     return res.status(500).json({
       success: false,
-      error: { code: 'IMPORT_FAILED', message: err.message || 'Failed to import timetable' },
+      error: { code: 'IMPORT_FAILED', message: 'Failed to import timetable' },
     });
   }
 }
 
-module.exports = { list, create, update, remove, clearTimetable, uploadTimetable };
+async function previewUploadTimetable(req, res) {
+  let payload = req.body;
+  if (typeof payload === 'string') {
+    try {
+      payload = JSON.parse(payload);
+    } catch {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_JSON', message: 'Payload must be valid JSON' } });
+    }
+  }
+
+  const items = Array.isArray(payload) ? payload : [payload];
+  if (!payload || typeof payload !== 'object' || items.length === 0) {
+    return res.status(400).json({ success: false, error: { code: 'EMPTY_PAYLOAD', message: 'Payload contains no timetable entries' } });
+  }
+
+  const { validateTimetableJson, previewImportTimetableJson } = require('../services/timetable-json.service');
+  const validated = [];
+  const errors = [];
+  for (let i = 0; i < items.length; i++) {
+    const v = await validateTimetableJson(items[i]);
+    if (!v.success) errors.push({ index: i, errors: v.error.flatten().fieldErrors });
+    else validated.push(v.data);
+  }
+
+  if (errors.length > 0) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Invalid timetable JSON structure', fields: errors },
+    });
+  }
+
+  const previews = await previewImportTimetableJson(validated, { db: prisma });
+
+  return res.json({ success: true, data: { items: previews } });
+}
+
+module.exports = { list, create, update, remove, clearTimetable, uploadTimetable, previewUploadTimetable };

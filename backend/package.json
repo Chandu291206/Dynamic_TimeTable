@@ -8,6 +8,7 @@
     "start": "node src/server.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
+    "prisma:deploy": "prisma migrate deploy",
     "prisma:seed": "prisma db seed",
     "prisma:verify": "node scripts/verify-integrity.js",
     "test:public-smoke": "node scripts/smoke-public.js",
@@ -21,7 +22,7 @@
     "test:admin-classes-smoke": "node scripts/smoke-admin-classes.js",
     "test:admin-slots-smoke": "node scripts/smoke-admin-slots.js",
     "test:unit": "node --test test/*.test.js",
-    "test:integration": "node --test test/api-integration.test.js",
+    "test:integration": "node --test test/integration/*.test.js",
     "db:backup": "node scripts/db-backup.js",
     "db:backup:sql": "node scripts/db-backup.js --format=sql",
     "db:restore": "node scripts/db-restore.js",
@@ -42,11 +43,10 @@
     "express": "^5.2.1",
     "jsonwebtoken": "^9.0.3",
     "pdf-parse": "^1.1.1",
-    "xlsx": "^0.18.5",
+    "prisma": "^6.19.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14",
-    "prisma": "^6.19.0"
+    "nodemon": "^3.1.14"
   }
 }

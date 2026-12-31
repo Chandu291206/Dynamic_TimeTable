@@ -5,13 +5,26 @@ const { createRateLimiter } = require('../src/middleware/rateLimit');
 const securityHeaders = require('../src/middleware/securityHeaders');
 const { safeUser } = require('../src/services/auth.service');
 const { createFacultySchema } = require('../src/validators/faculty.schema');
+const { changePasswordSchema } = require('../src/validators/auth.schema');
+const { createCRSchema } = require('../src/validators/cr-user.schema');
+const { facultyPayload } = require('../src/services/timetable.service');
+const { createCR } = require('../src/controllers/admin-cr.controller');
 
 function createMockRes() {
   const headers = {};
+  const listeners = {};
   const res = {
     statusCode: 200,
     body: null,
     headers,
+    on(event, fn) {
+      if (!listeners[event]) listeners[event] = [];
+      listeners[event].push(fn);
+      return this;
+    },
+    emitFinish() {
+      for (const fn of listeners.finish || []) fn();
+    },
     setHeader(name, value) {
       headers[name.toLowerCase()] = value;
       return this;
@@ -131,10 +144,98 @@ test('faculty schema validates safe HTTP/HTTPS URLs and rejects unsafe protocols
   });
   assert.equal(xssResult.success, false);
 
+  // Non-GRIET image URL is rejected by allowlist
+  const externalResult = createFacultySchema.safeParse({
+    name: 'External Image Faculty',
+    imageSourceUrl: 'https://evil.example.com/avatar.jpg',
+  });
+  assert.equal(externalResult.success, false);
+
   // file: protocol URL is rejected
   const fileResult = createFacultySchema.safeParse({
     name: 'Local File Faculty',
     imageSourceUrl: 'file:///etc/passwd',
   });
   assert.equal(fileResult.success, false);
+});
+
+test('rateLimiter with skipSuccessfulRequests counts failures only', () => {
+  const limiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    max: 2,
+    skipSuccessfulRequests: true,
+    keyGenerator: (req) => `${req.ip}:${req.body?.username || ''}`,
+  });
+
+  const req = { ip: '10.0.0.1', body: { username: 'alice' } };
+
+  // Two successful requests should not exhaust limit
+  for (let i = 0; i < 2; i++) {
+    const res = createMockRes();
+    let nextCalled = false;
+    limiter(req, res, () => { nextCalled = true; });
+    assert.equal(nextCalled, true);
+    res.statusCode = 200;
+    res.emitFinish();
+  }
+
+  // Two failed requests should exhaust limit
+  for (let i = 0; i < 2; i++) {
+    const res = createMockRes();
+    let nextCalled = false;
+    limiter(req, res, () => { nextCalled = true; });
+    assert.equal(nextCalled, true);
+    res.statusCode = 401;
+    res.emitFinish();
+  }
+
+  // Next attempt for same user+IP is blocked
+  const blockedRes = createMockRes();
+  let blockedNext = false;
+  limiter(req, blockedRes, () => { blockedNext = true; });
+  assert.equal(blockedNext, false);
+  assert.equal(blockedRes.statusCode, 429);
+
+  // Different username from same IP is not blocked by user+IP limiter
+  const otherUserRes = createMockRes();
+  let otherNext = false;
+  limiter({ ip: '10.0.0.1', body: { username: 'bob' } }, otherUserRes, () => { otherNext = true; });
+  assert.equal(otherNext, true);
+});
+
+test('S5: password validators require at least 10 characters', () => {
+  assert.equal(changePasswordSchema.safeParse({ currentPassword: 'old', newPassword: 'short' }).success, false);
+  assert.equal(changePasswordSchema.safeParse({ currentPassword: 'old', newPassword: 'longenough10' }).success, true);
+  assert.equal(createCRSchema.safeParse({ username: 'cr_new', password: 'short', role: 'CR', classId: 1 }).success, false);
+  assert.equal(createCRSchema.safeParse({ username: 'cr_new', password: 'longenough10', role: 'CR', classId: 1 }).success, true);
+});
+
+test('S6: facultyPayload excludes email and staffId from public responses', () => {
+  const payload = facultyPayload({
+    id: 12,
+    name: 'Dr. Test',
+    staffId: '1818',
+    email: 'secret@griet.ac.in',
+    designation: 'Professor',
+    department: 'CSE',
+    qualification: 'Ph.D',
+    profileSourceUrl: 'https://www.griet.ac.in/p.html',
+    imageSourceUrl: 'https://www.griet.ac.in/i.jpg',
+  });
+
+  assert.equal(payload.id, 12);
+  assert.equal(payload.name, 'Dr. Test');
+  assert.equal('email' in payload, false);
+  assert.equal('staffId' in payload, false);
+});
+
+test('S8: HOD cannot create another HOD account (403)', async () => {
+  const req = {
+    user: { id: 9, role: 'HOD' },
+    body: { username: 'hod_new', password: 'longenough10', role: 'HOD' },
+  };
+  const res = createMockRes();
+  await createCR(req, res);
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.body.error.code, 'FORBIDDEN');
 });

@@ -12,8 +12,15 @@ function getTimetableDay(date) {
   return jsDay === 0 ? 6 : jsDay - 1;
 }
 
-function todayAsIsoDate() {
-  return new Date().toISOString().slice(0, 10);
+const istDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function todayAsIsoDate(now = new Date()) {
+  return istDateFormatter.format(now);
 }
 
 module.exports = { parseDate, getTimetableDay, todayAsIsoDate };

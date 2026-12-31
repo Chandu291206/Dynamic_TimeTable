@@ -1,9 +1,19 @@
 const prisma = require('../config/database');
 const { timetableJsonSchema } = require('../validators/timetable-json.schema');
-const { normalizeStaffId, normalizeSubjectCode } = require('../utils/identity');
+const {
+  normalizeStaffId,
+  normalizeSubjectCode,
+  normalizeAcademicYear,
+  academicYearVariants,
+} = require('../utils/identity');
 const { resolvePeriodsFromList } = require('../utils/period-resolver');
-const { assertNoClashes, ClashError } = require('./clash.service');
-const logger = require('../utils/logger');
+const {
+  assertNoClashes,
+  findClashes,
+  ClashError,
+  acquireClashLock,
+  sameAcademicYearWhere,
+} = require('./clash.service');
 
 const DAY_MAP = {
   monday: 0,
@@ -17,6 +27,9 @@ const DAY_MAP = {
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 function parseClassInfo(semesterStr, branchStr) {
+  // "I Year II Semester" must give year 1, so read the number next to "Year" first
+  const explicit = (semesterStr || '').match(/\b(iv|iii|ii|i)\s*year\b/i);
+
   let year = 1;
   const semLower = (semesterStr || '').toLowerCase();
   if (/(?:^|\b)(?:iv|4th|4)(?:\b|$)/i.test(semLower) || semLower.includes('iv year') || semLower.includes('year 4') || semLower.includes('year iv')) {
@@ -28,6 +41,8 @@ function parseClassInfo(semesterStr, branchStr) {
   } else if (/(?:^|\b)(?:i|1st|1)(?:\b|$)/i.test(semLower) || semLower.includes('i year') || semLower.includes('year 1') || semLower.includes('year i')) {
     year = 1;
   }
+
+  if (explicit) year = { i: 1, ii: 2, iii: 3, iv: 4 }[explicit[1].toLowerCase()];
 
   let str = (branchStr || '').trim();
   // Strip degree prefixes like "B.Tech", "B.Tech.", "BTech"
@@ -68,21 +83,52 @@ async function validateTimetableJson(rawJson) {
   return timetableJsonSchema.safeParse(rawJson);
 }
 
-async function importTimetableJson(rawJson, { db = prisma } = {}) {
+// The academic year under which this class is already stored, else the normalised one
+async function storedAcademicYear(db, identity, value) {
+  const normalized = normalizeAcademicYear(value || '2026-27');
+  for (const academicYear of [normalized, ...academicYearVariants(normalized)]) {
+    const found = await db.classRoom.findUnique({
+      where: { year_branch_section_academicYear: { ...identity, academicYear } },
+    });
+    if (found) return academicYear;
+  }
+  return normalized;
+}
+
+// Rejects a batch in which two entries would overwrite the same class
+function findDuplicateClasses(items) {
+  const seen = new Set();
+  const duplicates = new Set();
+  for (const item of items) {
+    const { year, branch, section } = parseClassInfo(item.semester, item.branch);
+    const academicYear = normalizeAcademicYear(item.academic_year);
+    const key = `${year}|${branch.toUpperCase()}|${section}|${academicYear}`;
+    if (seen.has(key)) duplicates.add(`Year ${year} ${branch} Section ${section} (${academicYear})`);
+    seen.add(key);
+  }
+  return [...duplicates];
+}
+
+async function importWithin(tx, rawJson, { checkClashes = true } = {}) {
   const parsed = timetableJsonSchema.safeParse(rawJson);
   if (!parsed.success) {
     const error = new Error('Invalid timetable JSON structure');
+    error.status = 400;
+    error.statusCode = 400;
+    error.code = 'VALIDATION_ERROR';
     error.validationErrors = parsed.error.flatten();
     throw error;
   }
 
+  await acquireClashLock(tx);
+
   const json = parsed.data;
   const { year, branch, section } = parseClassInfo(json.semester, json.branch);
 
-  const academicYear = (json.academic_year || '2026-27').trim();
+  const academicYear = await storedAcademicYear(tx, { year, branch, section }, json.academic_year);
 
   // 1. Upsert ClassRoom with full metadata
-  const classRoom = await db.classRoom.upsert({
+  const classRoom = await tx.classRoom.upsert({
     where: {
       year_branch_section_academicYear: {
         year,
@@ -139,11 +185,11 @@ async function importTimetableJson(rawJson, { db = prisma } = {}) {
     // Resolve primary faculty by staffId ONLY
     if (primaryStaffId) {
       const cleanStaffId = normalizeStaffId(primaryStaffId);
-      let facultyRecord = await db.faculty.findUnique({
+      let facultyRecord = await tx.faculty.findUnique({
         where: { staffId: cleanStaffId },
       });
       if (!facultyRecord && primaryFacultyName) {
-        facultyRecord = await db.faculty.create({
+        facultyRecord = await tx.faculty.create({
           data: {
             staffId: cleanStaffId,
             name: primaryFacultyName,
@@ -160,11 +206,11 @@ async function importTimetableJson(rawJson, { db = prisma } = {}) {
     // Resolve Batch B faculty by staffId ONLY
     if (secondaryStaffId) {
       const cleanStaffIdB = normalizeStaffId(secondaryStaffId);
-      let facultyRecordB = await db.faculty.findUnique({
+      let facultyRecordB = await tx.faculty.findUnique({
         where: { staffId: cleanStaffIdB },
       });
       if (!facultyRecordB && secondaryFacultyName) {
-        facultyRecordB = await db.faculty.create({
+        facultyRecordB = await tx.faculty.create({
           data: {
             staffId: cleanStaffIdB,
             name: secondaryFacultyName,
@@ -192,7 +238,7 @@ async function importTimetableJson(rawJson, { db = prisma } = {}) {
     const subjectName = (rawName || rawShortform || primaryCode).trim();
     const isBreak = Boolean(course.is_break || primaryCode === 'LUNCH');
 
-    const subjectRecord = await db.subject.upsert({
+    const subjectRecord = await tx.subject.upsert({
       where: { code: primaryCode },
       update: {
         name: subjectName,
@@ -259,20 +305,21 @@ async function importTimetableJson(rawJson, { db = prisma } = {}) {
   }
 
   // Ensure break/LUNCH subject exists
-  let lunchSubject = await db.subject.findFirst({ where: { isBreak: true } });
+  let lunchSubject = await tx.subject.findFirst({ where: { isBreak: true } });
   if (!lunchSubject) {
-    lunchSubject = await db.subject.findUnique({ where: { code: 'LUNCH' } });
+    lunchSubject = await tx.subject.findUnique({ where: { code: 'LUNCH' } });
   }
   if (!lunchSubject) {
-    lunchSubject = await db.subject.create({
+    lunchSubject = await tx.subject.create({
       data: { code: 'LUNCH', name: 'Lunch Break', isBreak: true },
     });
   }
   subjectMap.set('LUNCH', { subject: lunchSubject, facultyId: null, batchBFacultyId: null });
 
   // 3. Build candidate slots for the timetable
-  const activePeriods = await db.period.findMany({ orderBy: { order: 'asc' } });
+  const activePeriods = await tx.period.findMany({ orderBy: { order: 'asc' } });
   const candidateSlots = [];
+  const seenSlotKeys = new Set();
   for (const [dayName, items] of Object.entries(json.timetable || {})) {
     const dayIndex = DAY_MAP[dayName.toLowerCase()];
     if (dayIndex === undefined) continue;
@@ -284,6 +331,16 @@ async function importTimetableJson(rawJson, { db = prisma } = {}) {
       const startTime = normalizeTime(times[0]);
       const endTime = normalizeTime(times[1]);
       if (!startTime || !endTime) continue;
+
+      const slotKey = `${dayIndex}:${startTime}`;
+      if (seenSlotKeys.has(slotKey)) {
+        const dupError = new Error(`Duplicate timetable slot on ${DAY_NAMES[dayIndex]} at ${startTime}`);
+        dupError.status = 400;
+        dupError.statusCode = 400;
+        dupError.code = 'DUPLICATE_SLOT';
+        throw dupError;
+      }
+      seenSlotKeys.add(slotKey);
 
       const subjectKey = (item.subject || '').trim().toUpperCase();
       let subjectId = null;
@@ -299,7 +356,7 @@ async function importTimetableJson(rawJson, { db = prisma } = {}) {
         // Create new subject by code if not previously listed
         const code = normalizeSubjectCode(item.subject.trim());
         const isBreak = code === 'LUNCH';
-        const newSub = await db.subject.upsert({
+        const newSub = await tx.subject.upsert({
           where: { code },
           update: {},
           create: {
@@ -328,10 +385,13 @@ async function importTimetableJson(rawJson, { db = prisma } = {}) {
     }
   }
 
-  // 4. Validate clash prevention across candidate slots and against other classes
-  if (options.checkClashes !== false) {
-    const otherSlots = await db.timetableSlot.findMany({
-      where: { classId: { not: classRoom.id } },
+  // 4. Validate clash prevention across candidate slots and against other classes in the same academic year
+  if (checkClashes) {
+    const otherSlots = await tx.timetableSlot.findMany({
+      where: {
+        classId: { not: classRoom.id },
+        ...sameAcademicYearWhere(academicYear),
+      },
       include: { class: true, subject: true, faculty: true, batchBFaculty: true },
     });
     assertNoClashes({
@@ -341,31 +401,32 @@ async function importTimetableJson(rawJson, { db = prisma } = {}) {
   }
 
   // 5. Delete existing slots for this class and insert verified candidate slots
-  await db.timetableSlot.deleteMany({
+  await tx.timetableSlot.deleteMany({
     where: { classId: classRoom.id },
   });
 
-  for (const slotData of candidateSlots) {
-    await db.timetableSlot.create({
-      data: slotData,
+  let importedSlotsCount = 0;
+  if (candidateSlots.length > 0) {
+    const created = await tx.timetableSlot.createMany({
+      data: candidateSlots,
     });
+    importedSlotsCount = created?.count ?? candidateSlots.length;
   }
 
-  const result = {
+  return {
     classRoom,
-    importedSlotsCount: await db.timetableSlot.count({ where: { classId: classRoom.id } }),
+    importedSlotsCount,
   };
+}
 
-  try {
-    const facultyWebScraper = require('./faculty-web-scraper.service');
-    facultyWebScraper.scrapeAndUpdateFaculty().catch((err) => {
-      logger.warn(`Background faculty web scraping failed: ${err.message}`);
-    });
-  } catch (err) {
-    logger.warn(`Could not trigger web scraper: ${err.message}`);
+async function importTimetableJson(rawJson, { db = prisma, checkClashes = true } = {}) {
+  if (typeof db.$transaction === 'function') {
+    return db.$transaction(
+      (tx) => importWithin(tx, rawJson, { checkClashes }),
+      { maxWait: 10000, timeout: 60000 },
+    );
   }
-
-  return result;
+  return importWithin(db, rawJson, { checkClashes });
 }
 
 async function exportTimetableJson(classId, { db = prisma } = {}) {
@@ -446,12 +507,7 @@ async function exportTimetableJson(classId, { db = prisma } = {}) {
     semester: classRoom.semester || meta.semester || `Year ${classRoom.year} Semester I`,
     branch: `${classRoom.branch} ${classRoom.section}`.trim(),
     effective_from: classRoom.effectiveFrom || meta.effective_from || '30-06-2026',
-    classroom: meta.classroom || {
-      theory: '1302',
-      labs: {},
-      class_coordinator: 'Faculty Coordinator',
-      year_coordinator: 'Year Incharge',
-    },
+    classroom: meta.classroom || { labs: {} },
     working_hours: workingHours,
     timetable: timetableMap,
     courses: meta.courses && meta.courses.length > 0 ? meta.courses : Array.from(coursesMap.values()),
@@ -459,9 +515,85 @@ async function exportTimetableJson(classId, { db = prisma } = {}) {
   };
 }
 
+const ROLLBACK = Symbol('preview-rollback');
+
+function slotSignature(slot) {
+  return [slot.endTime, slot.subjectId, slot.facultyId, slot.batchBFacultyId, slot.room]
+    .map((v) => v ?? '')
+    .join('|');
+}
+
+// Runs the real import for each entry, records what changed, then rolls everything back
+async function previewImportTimetableJson(items, { db = prisma } = {}) {
+  const list = Array.isArray(items) ? items : [items];
+  const previews = [];
+  const slotsOf = (tx, classId) => tx.timetableSlot.findMany({ where: { classId } });
+  const byTime = (slots) => new Map(slots.map((s) => [`${s.day}:${s.startTime}`, s]));
+
+  try {
+    await db.$transaction(
+      async (tx) => {
+        for (const item of list) {
+          const json = timetableJsonSchema.parse(item);
+          const { year, branch, section } = parseClassInfo(json.semester, json.branch);
+          const academicYear = await storedAcademicYear(tx, { year, branch, section }, json.academic_year);
+          const existing = await tx.classRoom.findUnique({
+            where: { year_branch_section_academicYear: { year, branch, section, academicYear } },
+          });
+          const before = existing ? await slotsOf(tx, existing.id) : [];
+          const preview = {
+            year, branch, section, academicYear,
+            isNewClass: !existing,
+            addedCount: 0, removedCount: 0, changedCount: 0, unchangedCount: 0,
+            duplicates: [], clashes: [],
+          };
+          previews.push(preview);
+
+          let classRoom;
+          try {
+            ({ classRoom } = await importWithin(tx, item, { checkClashes: false }));
+          } catch (err) {
+            if (err.code !== 'DUPLICATE_SLOT') throw err;
+            preview.duplicates.push(err.message);
+            continue;
+          }
+
+          const after = await tx.timetableSlot.findMany({
+            where: { classId: classRoom.id },
+            include: { class: true, subject: true, faculty: true, batchBFaculty: true },
+          });
+          const oldByTime = byTime(before);
+          const newByTime = byTime(after);
+          for (const [key, slot] of newByTime) {
+            const old = oldByTime.get(key);
+            if (!old) preview.addedCount += 1;
+            else if (slotSignature(old) !== slotSignature(slot)) preview.changedCount += 1;
+            else preview.unchangedCount += 1;
+          }
+          preview.removedCount = [...oldByTime.keys()].filter((key) => !newByTime.has(key)).length;
+
+          const others = await tx.timetableSlot.findMany({
+            where: { classId: { not: classRoom.id }, ...sameAcademicYearWhere(academicYear) },
+            include: { class: true, subject: true, faculty: true, batchBFaculty: true },
+          });
+          preview.clashes = findClashes({ candidateSlots: after, existingSlots: others });
+        }
+        throw ROLLBACK;
+      },
+      { maxWait: 10000, timeout: 60000 },
+    );
+  } catch (err) {
+    if (err !== ROLLBACK) throw err;
+  }
+  return previews;
+}
+
 module.exports = {
   validateTimetableJson,
+  importWithin,
   importTimetableJson,
+  previewImportTimetableJson,
   exportTimetableJson,
   parseClassInfo,
+  findDuplicateClasses,
 };

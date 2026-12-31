@@ -17,16 +17,38 @@ const app = express();
 app.disable('x-powered-by');
 
 if (process.env.NODE_ENV === 'production') {
-  app.set('trust proxy', 1);
+  app.set('trust proxy', process.env.TRUST_PROXY ? Number(process.env.TRUST_PROXY) : 2);
 }
 
 app.use(securityHeaders);
 
-const allowedOrigins = (frontendUrl || '').split(',').map((url) => url.trim());
+const allowedOrigins = (frontendUrl || '').split(',').map((url) => url.trim()).filter(Boolean);
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (allowedOrigins.includes(origin)) return true;
+  if (process.env.NODE_ENV !== 'production' && /^http:\/\/localhost(:\d+)?$/.test(origin)) {
+    return true;
+  }
+  return false;
+}
+
+app.use((req, res, next) => {
+  const method = req.method.toUpperCase();
+  if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
+    const origin = req.get('origin');
+    if (origin && !isAllowedOrigin(origin)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Origin not allowed' },
+      });
+    }
+  }
+  return next();
+});
+
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin) return callback(null, true);
-    if (allowedOrigins.includes(origin) || (process.env.NODE_ENV !== 'production' && /^http:\/\/localhost(:\d+)?$/.test(origin))) {
+    if (isAllowedOrigin(origin)) {
       return callback(null, true);
     }
     return callback(new Error('Not allowed by CORS'));

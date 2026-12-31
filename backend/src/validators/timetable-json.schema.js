@@ -46,6 +46,20 @@ const classroomDetailsSchema = z.object({
   year_coordinator: z.string().trim().optional(),
 });
 
+// Faculty are linked by staff ID only, so a named teacher without one would be silently dropped
+function teachersWithoutStaffId(courses = []) {
+  const names = courses.flatMap((course) => {
+    if (Array.isArray(course.faculty)) {
+      return course.faculty
+        .filter((f, i) => !(f.staff_id || (i === 0 && course.staff_id) || (i === 1 && course.batch_b_staff_id)))
+        .map((f) => f.name);
+    }
+    const name = (course.faculty || '').trim();
+    return name && name !== 'TBA' && !course.staff_id ? [name] : [];
+  });
+  return [...new Set(names)];
+}
+
 const timetableJsonSchema = z.object({
   academic_year: z.string().trim().min(4),
   semester: z.string().trim().min(2),
@@ -56,6 +70,11 @@ const timetableJsonSchema = z.object({
   timetable: z.record(z.array(timetableItemSchema)),
   courses: z.array(courseDefinitionSchema).default([]),
   academic_calendar: z.array(academicCalendarItemSchema).default([]),
+}).superRefine((data, ctx) => {
+  const missing = teachersWithoutStaffId(data.courses);
+  if (missing.length) {
+    ctx.addIssue({ code: 'custom', path: ['courses'], message: `Staff ID missing for ${missing.join(', ')}` });
+  }
 });
 
 module.exports = {
@@ -64,4 +83,5 @@ module.exports = {
   timetableItemSchema,
   courseDefinitionSchema,
   academicCalendarItemSchema,
+  teachersWithoutStaffId,
 };

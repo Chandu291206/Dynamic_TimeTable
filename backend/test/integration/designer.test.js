@@ -1,7 +1,8 @@
+require('../helpers/test-db');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const app = require('../src/app');
-const prisma = require('../src/config/database');
+const app = require('../../src/app');
+const prisma = require('../../src/config/database');
 
 let server;
 let baseUrl;
@@ -27,6 +28,12 @@ async function jsonFetch(path, options = {}) {
   return { status: response.status, body, headers: response.headers };
 }
 
+function extractTokenCookie(headers) {
+  const setCookie = headers.get('set-cookie') || '';
+  const match = setCookie.match(/token=([^;]+)/);
+  return match ? match[1] : null;
+}
+
 before(async () => {
   server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -39,8 +46,8 @@ before(async () => {
       password: process.env.ADMIN_PASSWORD || 'adminpass',
     },
   });
-  if (adminLoginRes.status === 200 && adminLoginRes.body?.data?.token) {
-    adminToken = adminLoginRes.body.data.token;
+  if (adminLoginRes.status === 200) {
+    adminToken = extractTokenCookie(adminLoginRes.headers);
   }
 
   const crLoginRes = await jsonFetch('/auth/cr/login', {
@@ -50,8 +57,8 @@ before(async () => {
       password: process.env.CR_INITIAL_PASSWORD || 'crpass',
     },
   });
-  if (crLoginRes.status === 200 && crLoginRes.body?.data?.token) {
-    crToken = crLoginRes.body.data.token;
+  if (crLoginRes.status === 200) {
+    crToken = extractTokenCookie(crLoginRes.headers);
   }
 });
 

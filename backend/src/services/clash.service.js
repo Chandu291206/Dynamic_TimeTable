@@ -1,6 +1,8 @@
 const prisma = require('../config/database');
 const { timesOverlap, timeToMinutes } = require('../utils/time');
 const { classLabel } = require('./timetable.service');
+const { applyOverrides } = require('./override.service');
+const { academicYearVariants, normalizeAcademicYear } = require('../utils/identity');
 
 class ClashError extends Error {
   constructor(clashes, message = 'Timetable slot conflict detected') {
@@ -309,6 +311,7 @@ function detectExistingClashes(slots = []) {
     for (let j = i + 1; j < slots.length; j++) {
       const s2 = slots[j];
       if (s1.day !== s2.day) continue;
+      if (s1.class?.academicYear && s2.class?.academicYear && normalizeAcademicYear(s1.class.academicYear) !== normalizeAcademicYear(s2.class.academicYear)) continue;
       if (!timesOverlap(s1, s2)) continue;
 
       const s1Label = s1.class ? classLabel(s1.class) : (s1.classLabel || `Class #${s1.classId}`);
@@ -367,6 +370,13 @@ function detectExistingClashes(slots = []) {
 // ============================================================================
 // Database Operations & Advisory Locking
 // ============================================================================
+
+/**
+ * Builds a Prisma `where` filter scoping TimetableSlot queries to a single academic year.
+ */
+function sameAcademicYearWhere(academicYear) {
+  return academicYear ? { class: { academicYear: { in: academicYearVariants(academicYear) } } } : {};
+}
 
 /**
  * Acquires a transaction-level PostgreSQL advisory lock.
@@ -434,6 +444,7 @@ async function validateSlotNoClash({ slot, excludeSlotId = null, tx = prisma }) 
   const existingSlots = await tx.timetableSlot.findMany({
     where: {
       day: slot.day,
+      ...sameAcademicYearWhere(classRoom.academicYear),
       ...(excludeSlotId ? { id: { not: Number(excludeSlotId) } } : {}),
       OR: [
         { classId: slot.classId },
@@ -456,12 +467,22 @@ async function validateSlotNoClash({ slot, excludeSlotId = null, tx = prisma }) 
 }
 
 /**
- * Returns a faculty busy map across all published slots.
+ * Returns a faculty busy map across all published slots in the same academic year.
  * Format: { [facultyId]: [{ day, startTime, endTime, classId, classLabel, slotId }] }
  */
-async function getFacultyBusyMap({ excludeClassId = null, tx = prisma } = {}) {
+async function getFacultyBusyMap({ excludeClassId = null, academicYear = null, tx = prisma } = {}) {
+  let resolvedAcademicYear = academicYear;
+  if (!resolvedAcademicYear && excludeClassId) {
+    const excludeClass = await tx.classRoom.findUnique({
+      where: { id: Number(excludeClassId) },
+      select: { academicYear: true },
+    });
+    resolvedAcademicYear = excludeClass?.academicYear || null;
+  }
+
   const slots = await tx.timetableSlot.findMany({
     where: {
+      ...sameAcademicYearWhere(resolvedAcademicYear),
       ...(excludeClassId ? { classId: { not: Number(excludeClassId) } } : {}),
       OR: [
         { facultyId: { not: null } },
@@ -505,10 +526,15 @@ async function getFacultyBusyMap({ excludeClassId = null, tx = prisma } = {}) {
 }
 
 /**
- * Scans all published slots in the database and generates a conflicts report.
+ * Scans published slots in the database and generates a conflicts report.
  */
-async function getLiveClashesReport(tx = prisma) {
+async function getLiveClashesReport(txOrOptions = prisma, maybeOptions = {}) {
+  const isOptionsObj = txOrOptions && typeof txOrOptions.timetableSlot === 'undefined';
+  const tx = isOptionsObj ? (txOrOptions.tx || prisma) : txOrOptions;
+  const academicYear = isOptionsObj ? (txOrOptions.academicYear || null) : (maybeOptions.academicYear || null);
+
   const slots = await tx.timetableSlot.findMany({
+    where: sameAcademicYearWhere(academicYear),
     include: { class: true, subject: true, faculty: true, batchBFaculty: true },
     orderBy: [{ classId: 'asc' }, { day: 'asc' }, { startTime: 'asc' }],
   });
@@ -521,11 +547,48 @@ async function getLiveClashesReport(tx = prisma) {
   };
 }
 
+/**
+ * Builds the effective schedule for a specific date and weekday by applying
+ * date-specific overrides on top of recurring TimetableSlots.
+ */
+function buildEffectiveDateSlots({ recurringSlots = [], overrides = [], day }) {
+  const slotsByClass = new Map();
+  for (const s of recurringSlots) {
+    if (!slotsByClass.has(s.classId)) slotsByClass.set(s.classId, []);
+    slotsByClass.get(s.classId).push(s);
+  }
+
+  const overridesByClass = new Map();
+  for (const o of overrides) {
+    if (!overridesByClass.has(o.classId)) overridesByClass.set(o.classId, []);
+    overridesByClass.get(o.classId).push(o);
+  }
+
+  const effective = [];
+  for (const [cid, classSlots] of slotsByClass.entries()) {
+    const classOverrides = overridesByClass.get(cid) || [];
+    const applied = applyOverrides(classSlots, classOverrides);
+    for (const slot of applied) {
+      if (!slot.override) {
+        effective.push({ ...slot, day });
+      }
+    }
+  }
+
+  for (const o of overrides) {
+    effective.push({ ...o, day });
+  }
+
+  return effective;
+}
+
 module.exports = {
   ClashError,
   findClashes,
   assertNoClashes,
   detectExistingClashes,
+  sameAcademicYearWhere,
+  buildEffectiveDateSlots,
   acquireClashLock,
   validateSlotNoClash,
   getFacultyBusyMap,
