@@ -15,7 +15,7 @@ Write-Host "=== [2/5] Backend: Installing dependencies, generating Prisma, apply
 Set-Location "$AppDir\backend"
 npm ci --omit=dev
 npm run prisma:generate
-npm run prisma:migrate
+npm run prisma:deploy
 
 Write-Host "=== [3/5] Frontend: Installing dependencies & compiling production bundle ===" -ForegroundColor Cyan
 Set-Location "$AppDir\frontend"

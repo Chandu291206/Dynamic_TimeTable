@@ -1,135 +1,95 @@
 # Project audit: GRIET Timetable
 
-**Date:** 29 December 2026 · **Commit reviewed:** `8c1d336` (main)
+**Updated:** 31 December 2026 · **Branch:** `fix/audit` (not pushed) · **Deployed version:** `f7a83b3`
+**Earlier audits:** 29 and 30 December, and earlier on 31 December
 
 ## 1. Verdict
 
-The foundations are good: a clear layered backend, a sound data model, Zod validation on most writes, a proper clash engine and a draft/publish designer. The project is **not release-ready**. The main way of loading timetables is broken, and nothing in the workflow would have caught it.
+The release blockers and most findings are fixed on `fix/audit`, and tested locally. **Release in the order in section 2.** Nothing has been checked on the live site, the live database or in a browser.
 
-| Area | Rating | Main reason |
+## 2. How to release
+
+| Commit | Contents | When |
 |---|---|---|
-| Core functionality | Red | Timetable import throws on every run |
-| Data safety | Red | Non-atomic imports; tests and deploy scripts can hit live data |
-| Security | Amber | Good basics; token storage, dependencies and TLS need work |
-| Testing and delivery | Red | No CI, no frontend tests, tests share the configured database |
-| Code quality | Amber | Very large files and duplicated logic |
-| UX | Amber | Solid visual base; hard-coded content and date and session bugs |
+| `4c57171` | Backend and migrations. Works with the current frontend. | Step 2 |
+| `2540aba` and the commit after it | Frontend, CI, deploy docs | Step 3 |
+| Branch `fix/audit-cleanup` | Stops returning the token in the login response | Step 5 |
 
-## 2. P0: fix before anything else
+**1. Before pushing**
 
-### P0-1. Timetable import always fails
-[timetable-json.service.js:332](../backend/src/services/timetable-json.service.js#L332) reads `options.checkClashes`, but `options` is never declared.
+- Back up the database.
+- Add the new columns. Running this in the Supabase SQL editor is safe with the current code:
 
-- **Reproduced** with an in-memory fake database: `ReferenceError: options is not defined`.
-- **Affects** JSON upload, Excel upload (same endpoint) and `prisma db seed`.
-- **Leaves partial data:** 27 create or upsert calls ran before the crash in the reproduction. The class metadata, subjects and faculty are written while the slots stay old.
-- **Since** commit `dc0f171` (23 November), going by `git log -S`. The later "excel import fixed" commit only added two spreadsheet templates.
+  ```sql
+  ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "mustChangePassword" BOOLEAN NOT NULL DEFAULT false;
+  ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "tokenVersion" INTEGER NOT NULL DEFAULT 0;
+  ```
 
-**Fix:** declare it in the signature (`{ db = prisma, checkClashes = true } = {}`) and add a test that runs the whole import.
+  Then run `backend/prisma/migrations/20261230000000_timetable_log/migration.sql` the same way. Check `npx prisma migrate status` before ever running `migrate deploy` on the live database.
+- Look for faculty photos outside `griet.ac.in`. These stop loading from their URL, and editing those faculty is refused until the URL is changed:
 
-### P0-2. Import is not atomic
-The same function upserts the class, faculty and subjects, then deletes all slots ([line 344](../backend/src/services/timetable-json.service.js#L344)) and re-creates them one by one, with no transaction or clash lock. A failure midway leaves a class with a partial or empty timetable.
+  ```sql
+  SELECT id, name, "imageSourceUrl" FROM "Faculty"
+  WHERE "imageSourceUrl" <> '' AND "imageSourceUrl" !~* '^https?://([a-z0-9-]+\.)*griet\.ac\.in(:[0-9]+)?(/|$)';
+  ```
+- In Vercel, delete any `VITE_API_BASE_URL` setting. It would override the empty value in the repository.
+- In Render, check that `FRONTEND_URL` is the Vercel address and that the build command runs `prisma generate`.
 
-**Fix:** one `$transaction` with `acquireClashLock`, `createMany` for slots, and a raised timeout. Start the web scrape only after commit. For batch uploads, decide whether all classes succeed or fail together.
+**2. Backend:** `git push origin 4c57171:main`. Wait for Render, then sign in on the live site and open a timetable.
 
-### P0-3. `npm test` uses whatever database `.env` names
-The local `backend/.env` points at a hosted Supabase instance. The integration, designer and monitor tests use the real Prisma client and create and delete records.
+**3. Frontend:** `git push origin fix/audit:main`. Everyone has to sign in again.
 
-**Fix:** require a separate `TEST_DATABASE_URL`, and abort the tests if it is missing or equals `DATABASE_URL`.
+**4. Check on the live site:** sign-in, staying signed in after a reload, one timetable, one upload preview, one full batch upload (it now passes through Vercel, which has its own time limit), college photos, and phone screens.
 
-### P0-4. Deploy scripts run a development migration command
-[deploy.sh](../deploy/deploy.sh) and `deploy.ps1` run `npm run prisma:migrate`, which is `prisma migrate dev`. That command can offer to reset the database when it detects drift. The scripts also install with `--omit=dev`, although the Prisma CLI is a dev dependency.
+**5. Later:** once step 3 has been live for a day, push `fix/audit-cleanup`.
 
-**Fix:** use `prisma migrate deploy` and keep the CLI available at deploy time.
+## 3. Fixed in this branch
 
-### P0-5. Secrets kept in comments
-`backend/.env` holds a database password and a "render jwt secret" in comment lines. The file is ignored by git, and the database password was not found in history. The JWT secret follows an obvious pattern, so it is guessable if it is really the one in production.
+| IDs | What changed |
+|---|---|
+| P0-1 to P0-4 | Import works and is atomic; database tests need a separate database; deploys use `migrate deploy` |
+| N12 | The frontend calls `/api` on its own site, so the sign-in cookie works |
+| N13 | Service worker loads pages from the network first |
+| N14 | New baseline migration. All migrations apply to an empty database, and it does nothing on an existing one. |
+| N15, N5 | CI uses Node 22 and installs what the converter tests need |
+| N9, N1 | Sections up to Z; duplicate classes refused; academic year matched however it is spelled |
+| N3 | Sheets without a year, semester or academic year cannot be imported |
+| N10 | Room numbers split from subjects; "30 th December" style dates are read |
+| N19, N4 | Preview shows added, removed, changed and clashing sessions; "TBA" accepted |
+| N7, N20 | Live views use the newest academic year of each class; search no longer loads photos and is rate limited |
+| N16, N17 | Wrong current password no longer signs out; admin-set passwords must be changed; menu link added |
+| N8, N18, N22, N23 | `.gitignore`, deploy docs, four-week calendar export, monitor example dates |
+| C1 to C10 | Correctness fixes, including no invented room or coordinator names |
+| S1 to S8 | Security fixes, including staff IDs removed from the public JSON. S2 is partly open (below). |
 
-**Fix:** rotate both, generate the JWT secret randomly (32 bytes or more) and keep secrets only in the host's settings or a password manager.
+## 4. Still open
 
-## 3. P1: correctness
-
-| # | Finding | Impact | Fix |
+| ID | Severity | Finding | What is needed |
 |---|---|---|---|
-| C1 | CR overrides skip faculty clash checks ([cr.controller.js:115](../backend/src/controllers/cr.controller.js#L115)). Only the same class's overrides are compared, with no lock. | A CR can book a teacher who is already teaching elsewhere | Run the clash service against that date's slots and overrides, inside a locked transaction |
-| C2 | "Today" is computed in UTC ([dates.js:15](../backend/src/utils/dates.js#L15), [LiveMonitorPage.jsx:27](../frontend/src/pages/LiveMonitorPage.jsx#L27)) | From 00:00 to 05:30 IST the app shows the previous day | One IST date helper, used by both sides |
-| C3 | Clear timetable passes `null` to a JSON column ([admin-class.controller.js:108](../backend/src/controllers/admin-class.controller.js#L108)) | Probably fails validation in Prisma. **Not verified**, needs a database | Use `Prisma.DbNull` and test it |
-| C4 | The scraper overwrites name, email and designation and clears stored photos ([faculty-web-scraper.service.js:728](../backend/src/services/faculty-web-scraper.service.js#L728)). It runs after every import. | Manual corrections are silently lost | Fill empty fields only, or flag fields as manually edited |
-| C5 | Each `useAuth()` call keeps its own state ([useAuth.js](../frontend/src/hooks/useAuth.js)) | From the code, the navbar does not update after sign-in until a reload | One `AuthProvider` context, plus global handling of 401 |
-| C6 | The weekly view's "w.e.f." shows the viewed week's Monday, and the academic year is fixed text ([WeeklyTimetableGrid.jsx](../frontend/src/components/WeeklyTimetableGrid.jsx)) | Official-looking header shows wrong facts | Use `effective_from` and `academic_year` from the class |
-| C7 | Room 1302, two coordinator names and a calendar are hard-coded fallbacks ([timetable.service.js:360](../backend/src/services/timetable.service.js#L360)) | Other classes can show another class's details | Show "Not set" instead |
-| C8 | Week view still requests the daily timetable for class `null` ([useTimetable.js](../frontend/src/hooks/useTimetable.js)) | A failing request on every week view | Return early when there is no `classId` |
-| C9 | Publishing a draft does many sequential queries in one interactive transaction ([admin-designer.controller.js:576](../backend/src/controllers/admin-designer.controller.js#L576)) | Risk of hitting Prisma's default 5 s timeout on a remote database (not measured) | Batch the writes and set a timeout |
-| C10 | `TimetableLog` has no migration | On a fresh database the audit log fails silently | Add the migration and use the Prisma client instead of raw SQL |
+| P0-5 | **High** | Short JWT secret and credential-like comments in `backend/.env` | Rotate the secret and database password (yours to do) |
+| N2 | High | MECH sheets, and ECE II and III year, are refused for missing staff IDs | Add the IDs to the sheets |
+| N11 | High | ECE lab batches such as `VLSI Lab (A1)/ MP (A2)` import without a teacher | Decide how to store two subjects in one period |
+| N21 | Medium | The proxy count for sign-in limits is unconfirmed | Check the logged client IP on Render; set `TRUST_PROXY` |
+| S2 | Medium | 4 high advisories in the backend, all under `prisma` | Needs a major Prisma upgrade |
+| N6 | Low | Large batch uploads are not timed | Time one after release |
+| N22 | Low | Faculty calendar export ignores overrides | |
+| New | Low | A few sheet cells match no course (for example `DV ALB`, `MPS LAB`, `5G`) | Fix the spelling in the sheets |
 
-## 4. P1: security
+Also open: the CR integration tests are still disabled, frontend tests are shallow, `App.css`, `LiveMonitorPage.jsx` and `admin-designer.controller.js` are large, and a password change is prompted by the screen but not enforced by the server.
 
-| # | Finding | Recommendation |
-|---|---|---|
-| S1 | The token is returned in the login response and kept in `localStorage`, so any script injection can steal it. The cookie is `SameSite=Strict` while the frontend and API appear to be on different sites, so it is probably unused. | Proxy `/api` through Vercel so the cookie is first-party, then drop the stored token and add CSRF protection |
-| S2 | 9 backend advisories (7 high) and 3 high in the frontend. `xlsx` has no fix on npm and parses uploaded files. | Run `npm audit fix`; move to the maintained SheetJS release or `exceljs` |
-| S3 | The login limiter allows 15 attempts per IP per 15 minutes and counts successes ([rateLimit.js:60](../backend/src/middleware/rateLimit.js#L60)) | A campus shares few IPs: key on username and IP, and count failures only |
-| S4 | TLS verification is off for image fetches ([imageProxy.js:66](../backend/src/utils/imageProxy.js#L66)), and the public image route skips the domain allowlist for stored URLs | Apply the allowlist everywhere; trust the specific certificate chain |
-| S5 | No password change or reset screen; minimum length is 6; changing a password does not end existing sessions | Add self-service change, force it on first login, add a token version |
-| S6 | The public timetable API returns faculty email and staff ID | Confirm this is intended; otherwise return them only to signed-in users |
-| S7 | Default passwords are published in the README, and the seed falls back to `crpass` and resets passwords on each run | Fail if unset; never overwrite an existing password |
-| S8 | Faculty logins are audited as `CR_LOGIN_SUCCESS` ([auth.controller.js:20](../backend/src/controllers/auth.controller.js#L20)); an HOD can create and delete other HOD accounts | Log by real role; limit HOD account management to admins |
+**Changed behaviour to expect:** uploads are refused for teachers without staff IDs (the deployed version drops them silently), new passwords need 10 characters, and new accounts are asked to change theirs.
 
-## 5. P2: engineering health
-
-- **No CI.** Add a GitHub Actions job: lint, unit tests, build, and integration tests against a throwaway Postgres. This would have caught P0-1.
-- **No frontend tests.** Start with login, upload, override and the weekly grid.
-- **Large files:** `App.css` (4,000 lines), `LiveMonitorPage.jsx` (870), `admin-designer.controller.js` (840). Split by feature.
-- **Duplicate converters:** the backend and frontend Excel converters have diverged. Keep one.
-- **Two deployment stories:** `deploy/` describes nginx and PM2, while the frontend is configured for Render and Vercel. Keep the one you use.
-- **Clutter:** phase migration scripts, one-off fix scripts and a 2,400-line implementation plan in the root.
-- **Migrations:** hand-applied phase scripts suggest the history may not match the live database. Check with `prisma migrate status` before the next release.
-- **Bundle:** one 891 KB JavaScript file. Lazy-load the admin pages and `xlsx`.
-- **Lint:** many effect and dependency warnings; clear them, then fail CI on new ones.
-
-## 6. Making the site better for users
-
-The screen-by-screen UI/UX review is in [UI_UX_REVIEW.md](UI_UX_REVIEW.md). Product ideas, in suggested order:
-
-1. **Open straight on my class**, with a "now and next" card showing subject, room and time left.
-2. **Faculty and room search:** "where is this teacher now?" and "which rooms are free?" The data already exists in the live monitor.
-3. **Calendar export (.ics)** per class and per faculty.
-4. **Installable app with offline cache**, so timetables open on poor campus Wi-Fi.
-5. **Shareable links** that keep the date and view in the URL (both reset on reload today).
-6. **Print and PDF layout** for notice boards. The stylesheet has no print rules today.
-7. **Upload preview that shows changes:** added, removed and clashing sessions before saving.
-8. **Change notices** when a CR posts an override.
-9. **Accessibility pass:** keyboard order, tab semantics, contrast and screen-reader testing.
-
-## 7. Suggested plan
-
-| Stage | Contents | Size | Done when |
-|---|---|---|---|
-| 1. Stabilise | P0-1 to P0-5 | Small | Import works and is atomic; tests cannot reach live data |
-| 2. Guard | CI, test database, migrations, `npm audit fix` | Medium | A broken import fails the build |
-| 3. Correct | C1 to C10 | Medium | Each has a test or a manual check |
-| 4. Harden | S1 to S8 | Medium | Tokens out of `localStorage`; no high advisories |
-| 5. Grow | Refactoring and section 6 | Large | Agreed with users |
-
-## 8. What is already good
-
-- Clash detection written as pure functions, with an advisory lock on slot writes and publishing.
-- Draft, validate and publish flow with version checks and impact warnings.
-- Restrictive foreign keys and delete guards on faculty and subjects.
-- Accounts are re-checked on every request, so deactivation takes effect at once.
-- Security headers, a CORS allowlist, production environment checks and log redaction.
-- Backup, restore and integrity scripts.
-- Attention to accessibility: focus styles, ARIA labels and loading and error states.
-
-## 9. How this was checked, and limits
+## 5. How this was checked
 
 | Check | Result |
 |---|---|
-| Backend tests with the database URL pointed at a dead port | 138 tests: 114 passed, 18 failed, 6 skipped. The failures listed are database-backed tests, which could not connect by design. |
-| Frontend production build | Succeeded |
-| `oxlint` | Warnings |
-| `npm audit --omit=dev` | See S2 |
+| Backend unit tests | 127 of 127 passed |
+| Integration tests, local PostgreSQL 18 | 25 passed, 6 skipped (CR tests) |
+| Migrations on an empty database | All applied; two cosmetic type differences from the schema |
+| Deployed schema plus the new migrations | No difference from the new schema |
+| Workbooks in `docs/` | 29 of 35 sheets imported into 29 classes; 1 refused for a teacher clash, 5 for missing staff IDs |
+| Frontend tests, lint, build | 4 passed; 26 warnings (the CI limit); succeeded |
 
-- **Read closely:** backend application code, schema, and the main frontend flows.
-- **Sampled or searched only:** most admin screens, the stylesheet, the scraper's parsers, scripts, tests, older documents and the spreadsheets.
-- **Not done:** no run against a real database, no browser testing, no check of the deployed site. The deployed version may differ from this commit.
+- **Not checked:** live site, live database, browser rendering, the CI run on GitHub.
+- The UI findings in [UI_UX_REVIEW.md](UI_UX_REVIEW.md) were not re-checked.
+- Converted timetables were not compared cell by cell with the sheets.

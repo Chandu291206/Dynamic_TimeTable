@@ -6,3 +6,5 @@ backend/.env
 coverage/
 powershell.cmd
 backups/
+# Departmental workbooks hold staff names and IDs
+docs/*.xlsx

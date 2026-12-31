@@ -237,11 +237,11 @@ When running `npm run prisma:seed`, the following accounts are bootstrapped:
 
 | Portal | Role | Username | Password | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `/admin/login` | **Administrator** | `admin` | `admin123` | Full system access |
-| `/cr/login` | **Class Representative** | `cr1` | `crpass` | Assigned to default seeded class |
+| `/admin/login` | **Administrator** | Set via `ADMIN_USERNAME` | Set via `ADMIN_PASSWORD` | Full system access |
+| `/cr/login` | **Class Representative** | Set via `CR_INITIAL_USERNAME` | Set via `CR_INITIAL_PASSWORD` | Assigned to default seeded class |
 
 > [!WARNING]
-> Remember to change default credentials in `backend/.env` and reset database passwords prior to deploying to any production environment!
+> Set `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `CR_INITIAL_USERNAME`, and `CR_INITIAL_PASSWORD` in `backend/.env` before running `npm run prisma:seed`.
 
 ---
 
@@ -257,10 +257,10 @@ The backend requires the following configuration variables inside `backend/.env`
 | `PORT` | HTTP server listening port | `5000` |
 | `NODE_ENV` | Environment identifier | `development` / `production` |
 | `FRONTEND_URL` | Origin permitted by CORS | `http://localhost:5173` |
-| `ADMIN_USERNAME` | Bootstrap Administrator username | `admin` |
-| `ADMIN_PASSWORD` | Bootstrap Administrator password | `admin123` |
-| `CR_INITIAL_USERNAME` | Default CR username | `cr1` |
-| `CR_INITIAL_PASSWORD` | Default CR password | `crpass` |
+| `ADMIN_USERNAME` | Bootstrap Administrator username | *(required)* |
+| `ADMIN_PASSWORD` | Bootstrap Administrator password | *(required)* |
+| `CR_INITIAL_USERNAME` | Initial CR username | *(required)* |
+| `CR_INITIAL_PASSWORD` | Initial CR password | *(required)* |
 | `GRIET_FACULTY_SOURCE_URL` | Institutional faculty source PDF/URL | `https://www.griet.ac.in/...` |
 
 ---
@@ -331,9 +331,8 @@ The backend requires the following configuration variables inside `backend/.env`
 
 ## 🌐 Production Deployment
 
-This project is built for streamlined direct deployment on bare-metal or virtual private servers (Debian/Ubuntu, Rocky Linux, or Amazon Linux) with **Nginx**, **Node.js (PM2)**, and native **PostgreSQL**.
-
-For complete step-by-step production setup instructions, Nginx reverse proxy configurations, SSL installation, and Systemd service management, consult the [Production Deployment Guide](file:///c:/3rd%20year/Timetable/deploy/README.md).
+Production runs the frontend on **Vercel**, the API on **Render** and PostgreSQL on **Supabase**.
+See the [Deployment Guide](deploy/README.md).
 
 ---
 

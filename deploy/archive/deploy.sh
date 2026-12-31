@@ -16,7 +16,7 @@ echo "=== [2/6] Installing backend production dependencies & applying migrations
 cd "$BACKEND_DIR"
 npm ci --omit=dev
 npm run prisma:generate
-npm run prisma:migrate
+npm run prisma:deploy
 
 echo "=== [3/6] Installing frontend dependencies & compiling production bundle ==="
 cd "$FRONTEND_DIR"

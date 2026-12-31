@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres-password
+          POSTGRES_DB: timetable_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npm run prisma:generate
+
+      - name: Apply migrations
+        env:
+          DATABASE_URL: postgresql://postgres:ci-postgres-password@localhost:5432/timetable_test
+        run: npm run prisma:deploy
+
+      - name: Seed database
+        env:
+          DATABASE_URL: postgresql://postgres:ci-postgres-password@localhost:5432/timetable_test
+          ADMIN_USERNAME: ci_admin
+          ADMIN_PASSWORD: ci_admin_password
+          CR_INITIAL_USERNAME: cr1
+          CR_INITIAL_PASSWORD: ci_cr_password
+        run: npm run prisma:seed
+
+      - name: Install frontend packages (used by the converter tests)
+        run: npm ci --prefix ../frontend
+
+      - name: Run unit tests
+        run: npm run test:unit
+
+      - name: Run integration tests
+        env:
+          DATABASE_URL: postgresql://postgres:ci-postgres-password@localhost:5432/timetable_unused
+          TEST_DATABASE_URL: postgresql://postgres:ci-postgres-password@localhost:5432/timetable_test
+          JWT_SECRET: ci-throwaway-jwt-secret-key-32-chars
+          ADMIN_USERNAME: ci_admin
+          ADMIN_PASSWORD: ci_admin_password
+          CR_INITIAL_USERNAME: cr1
+          CR_INITIAL_PASSWORD: ci_cr_password
+          NODE_ENV: test
+        run: npm run test:integration
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npx oxlint --max-warnings 26
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
