@@ -1,7 +1,5 @@
 import { useState, useRef } from 'react'
-import * as XLSX from 'xlsx'
-import { convertTimetableWorkbook } from '../utils/excelTimetableConverter.js'
-import { uploadTimetable } from '../api/admin.js'
+import { previewTimetableUpload, uploadTimetable } from '../api/admin.js'
 
 export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
   const [fileName, setFileName] = useState('')
@@ -10,6 +8,8 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
   const [submitting, setSubmitting] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [showJsonPreview, setShowJsonPreview] = useState(false)
+  const [previewResult, setPreviewResult] = useState(null)
+  const [previewLoading, setPreviewLoading] = useState(false)
   const fileInputRef = useRef(null)
 
   if (!isOpen) return null
@@ -20,9 +20,13 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
     setParsingError('')
     setUploadError('')
     setClassesData(null)
+    setPreviewResult(null)
 
     try {
-      console.log('[UploadExcel] Reading file:', file.name, 'size:', file.size)
+      const [XLSX, { convertTimetableWorkbook }] = await Promise.all([
+        import('xlsx'),
+        import('../utils/excelTimetableConverter.js'),
+      ])
       const buffer = await file.arrayBuffer()
       const bytes = new Uint8Array(buffer)
       const xlsxObj = XLSX.read ? XLSX : (XLSX.default || XLSX)
@@ -34,7 +38,7 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
         return
       }
 
-      const parsedClasses = convertTimetableWorkbook(workbook)
+      const parsedClasses = convertTimetableWorkbook(workbook, file.name)
       console.log('[UploadExcel] parsedClasses count:', parsedClasses?.length)
 
       if (!parsedClasses || parsedClasses.length === 0) {
@@ -65,6 +69,28 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
   const handleDragOver = (e) => {
     e.preventDefault()
   }
+
+  // The server rejects these too; saying so here saves a failed upload
+  const missingIds = (classesData || []).flatMap((c) =>
+    (c.courses || []).flatMap((course) =>
+      Array.isArray(course.faculty)
+        ? course.faculty.filter((f) => !f.staff_id).map((f) => f.name)
+        : course.faculty && course.faculty !== 'TBA' && !course.staff_id
+          ? [course.faculty]
+          : []
+    )
+  )
+  const blockedTeachers = [...new Set(missingIds)]
+
+  const labelOf = (c) => `${c.semester.split(' ')[0]} Year ${c.branch}`
+  const identityErrors = (classesData || []).flatMap((c) => (c.errors || []).map((e) => `${labelOf(c)}: ${e}`))
+  const identities = (classesData || []).map((c) => `${labelOf(c)} (${c.academic_year})`)
+  const duplicateClasses = [...new Set(identities.filter((x, i) => identities.indexOf(x) !== i))]
+  const problems = [
+    ...identityErrors,
+    ...duplicateClasses.map((x) => `${x} appears in more than one sheet`),
+  ]
+  const isBlocked = blockedTeachers.length > 0 || problems.length > 0
 
   const handleDownloadJson = () => {
     if (!classesData) return
@@ -98,11 +124,16 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
       }
       onClose()
     } catch (err) {
-      const fieldErrors = err?.fields
-        ? Object.entries(err.fields)
-            .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`)
+      // Batch errors arrive as [{ index, errors }], single ones as { field: [messages] }
+      const describe = (fields) =>
+        Object.entries(fields || {})
+          .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`)
+          .join('; ')
+      const fieldErrors = Array.isArray(err?.fields)
+        ? err.fields
+            .map((e) => `${classesData[e.index]?.branch || `Entry ${e.index + 1}`} (${describe(e.errors)})`)
             .join('; ')
-        : ''
+        : describe(err?.fields)
       setUploadError(String(err?.message || 'Failed to upload converted timetable.') + (fieldErrors ? ` — ${fieldErrors}` : ''))
     } finally {
       setSubmitting(false)
@@ -114,8 +145,23 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
     setClassesData(null)
     setParsingError('')
     setUploadError('')
+    setPreviewResult(null)
     setShowJsonPreview(false)
     if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
+  const handlePreviewChanges = async () => {
+    if (!classesData || classesData.length === 0) return
+    setPreviewLoading(true)
+    setUploadError('')
+    try {
+      const res = await previewTimetableUpload(classesData)
+      setPreviewResult(res?.data?.items || [])
+    } catch (err) {
+      setUploadError(err?.message || 'Failed to preview timetable changes.')
+    } finally {
+      setPreviewLoading(false)
+    }
   }
 
   const totalCourses = classesData
@@ -274,11 +320,28 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
                         color: 'var(--ink)',
                       }}
                     >
-                      {c.branch} {c.classroom?.class_coordinator ? `(Coord: ${c.classroom.class_coordinator})` : ''}
+                      {c.semester.split(' ')[0]} {c.branch} {c.classroom?.class_coordinator ? `(Coord: ${c.classroom.class_coordinator})` : ''}
                     </span>
                   ))}
                 </div>
               </div>
+
+              {classesData.some((c) => c.warnings?.length) && (
+                <div style={{ marginTop: '0.75rem' }}>
+                  <span className="preview-stat-label" style={{ display: 'block', marginBottom: '0.35rem' }}>
+                    Check before importing:
+                  </span>
+                  <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.76rem' }}>
+                    {classesData.flatMap((c) =>
+                      (c.warnings || []).map((w) => (
+                        <li key={`${c.semester} ${c.branch} ${w}`}>
+                          <b>{c.semester.split(' ')[0]} {c.branch}:</b> {w}
+                        </li>
+                      ))
+                    )}
+                  </ul>
+                </div>
+              )}
 
               {/* Collapsible JSON string */}
               {showJsonPreview && (
@@ -296,20 +359,64 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
             </div>
           )}
 
+          {blockedTeachers.length > 0 && (
+            <div className="form-error-alert" role="alert" style={{ marginTop: '1rem' }}>
+              <span aria-hidden="true">⚠</span>
+              <p>
+                Cannot import: staff ID missing for {blockedTeachers.join(', ')}. Add it in the Excel file as
+                “Name (1234)” and select the file again.
+              </p>
+            </div>
+          )}
+
+          {problems.length > 0 && (
+            <div className="form-error-alert" role="alert" style={{ marginTop: '1rem' }}>
+              <span aria-hidden="true">⚠</span>
+              <p>Cannot import. {problems.join('; ')}. Fix the Excel file and select it again.</p>
+            </div>
+          )}
+
+          {previewResult && (
+            <div className="override-preview-box" role="region" aria-label="Upload change preview" style={{ marginTop: '1rem' }}>
+              <strong>Dry-run preview:</strong>
+              <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.2rem' }}>
+                {previewResult.map((p, idx) => (
+                  <li key={idx}>
+                    <b>Year {p.year} · {p.branch} {p.section}</b>: +{p.addedCount} added, -{p.removedCount} removed, {p.changedCount} changed, {p.unchangedCount} unchanged
+                    {p.duplicates?.length > 0 && <span> — {p.duplicates.join('; ')}</span>}
+                    {p.clashes?.length > 0 && (
+                      <span style={{ color: '#b91c1c', fontWeight: 700 }}>
+                        {' '}— {p.clashes.length} clash(es): {p.clashes.map((c) => c.message).join('; ')}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {/* Form Actions */}
-          <div className="dialog-actions" style={{ marginTop: '1.5rem', display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+          <div className="dialog-actions" style={{ marginTop: '1.5rem', display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
             <button
               type="button"
               className="button button--secondary"
               onClick={onClose}
-              disabled={submitting}
+              disabled={submitting || previewLoading}
             >
               Cancel
             </button>
             <button
+              type="button"
+              className="button button--secondary"
+              onClick={handlePreviewChanges}
+              disabled={submitting || previewLoading || !classesData || classesData.length === 0 || isBlocked}
+            >
+              {previewLoading ? 'Previewing…' : 'Preview changes'}
+            </button>
+            <button
               type="submit"
               className="button"
-              disabled={submitting || !classesData || classesData.length === 0}
+              disabled={submitting || !classesData || classesData.length === 0 || isBlocked}
             >
               {submitting ? 'Importing Classes...' : `🚀 Import ${classesData ? classesData.length : ''} Classes into Database`}
             </button>

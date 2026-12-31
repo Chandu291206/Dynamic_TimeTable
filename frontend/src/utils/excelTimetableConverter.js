@@ -1,431 +1,450 @@
+// Converts departmental timetable workbooks into the JSON accepted by the import API.
+// Layout is read from the sheet itself (header text and merged cells), because
+// every department arranges rooms, coordinators and lunch differently.
 import * as XLSX from 'xlsx'
+
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const TIME_RANGE = /(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+const DEPARTMENTS = [
+  [/AI\s*&?\s*ML|ARTIFICIAL INTELLIGENCE/i, 'AIML'],
+  [/CSBS|BUSINESS SYSTEM/i, 'CSBS'],
+  [/DATA SCIENCE|\(\s*DS\s*\)/i, 'DS'],
+  [/ELECTRICAL/i, 'EEE'],
+  [/ELECTRONICS AND COMM|\bECE\b/i, 'ECE'],
+  [/MECHANICAL/i, 'MECH'],
+  [/CIVIL/i, 'CIVIL'],
+  [/INFORMATION TECH|\bIT\b/i, 'IT'],
+  [/COMPUTER SCIENCE|\bCSE\b/i, 'CSE'],
+]
 
 export function cleanStr(val) {
   if (val === null || val === undefined) return ''
-  return String(val).replace(/\r\n/g, ' ').replace(/\n/g, ' ').replace(/\s+/g, ' ').trim()
+  return String(val).replace(/\s+/g, ' ').trim()
 }
 
-export function parseTime24(timeStr) {
-  if (!timeStr) return ''
-  const cleaned = cleanStr(timeStr).replace(/\s+/g, '')
-  const [startRaw, endRaw] = cleaned.split('-')
-  if (!startRaw || !endRaw) return cleaned
+const pad = (n) => String(n).padStart(2, '0')
 
-  function to24(t) {
-    let [h, m] = t.split(':').map(Number)
-    if (isNaN(h)) return t
-    if (isNaN(m)) m = 0
-    // 1:00 to 5:59 is PM in college timetable
-    if (h >= 1 && h <= 5) {
-      h += 12
-    }
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-  }
+// College hours: 1:00 to 7:59 are afternoon.
+const to24 = (h, m) => `${pad(Number(h) >= 1 && Number(h) <= 7 ? Number(h) + 12 : Number(h))}:${m}`
 
-  return `${to24(startRaw)}-${to24(endRaw)}`
+export function parseTime24(text) {
+  const m = cleanStr(text).match(TIME_RANGE)
+  return m ? `${to24(m[1], m[2])}-${to24(m[3], m[4])}` : ''
 }
 
-export function formatExcelDate(val) {
+/** Returns every date found in a cell, formatted DD-MM-YYYY. */
+export function parseDates(val) {
   if (typeof val === 'number') {
-    const d = (XLSX.SSF || XLSX.default?.SSF)?.parse_date_code(val)
-    if (d) {
-      return `${String(d.d).padStart(2, '0')}-${String(d.m).padStart(2, '0')}-${d.y}`
-    }
+    // Excel serial dates, converted without XLSX.SSF (absent from some builds)
+    const d = new Date(Math.round((val - 25569) * 86400000))
+    return [`${pad(d.getUTCDate())}-${pad(d.getUTCMonth() + 1)}-${d.getUTCFullYear()}`]
   }
-  const str = cleanStr(val)
-  const m = str.match(/(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/)
-  if (m) {
-    const day = m[1].padStart(2, '0')
-    const month = m[2].padStart(2, '0')
-    let yr = m[3]
-    if (yr.length === 2) yr = '20' + yr
-    return `${day}-${month}-${yr}`
+  const found = []
+  const re = /(\d{1,2})(?:\s*(?:st|nd|rd|th))?(?:\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*|\s+([A-Za-z]{3,9})\.?,?\s+)(\d{4}|\d{2})/g
+  for (const m of cleanStr(val).matchAll(re)) {
+    const month = m[2] ? Number(m[2]) : MONTHS.indexOf(m[3].slice(0, 3).toLowerCase()) + 1
+    if (month < 1 || month > 12) continue
+    found.push(`${pad(m[1])}-${pad(month)}-${m[4].length === 2 ? `20${m[4]}` : m[4]}`)
   }
-  return str
+  return found
 }
 
-export function parseFaculty(facultyStr) {
-  if (!facultyStr) return null
-  const parts = String(facultyStr)
-    .split(/\s*[\/\n\r]+\s*/)
-    .map((p) => cleanStr(p))
-    .filter(Boolean)
+export function parseFaculty(value) {
+  const list = cleanStr(value)
+    .split(/\s*[/&]\s*|\s+-\s+(?=(?:Dr|Mr|Ms|Mrs|Prof)\b)/i)
+    .map((part) => {
+      // "Name (Mr.ABC-929)", "Name (929)" and a missing opening bracket all give 929
+      const id = part.match(/(?:\(([^()]*)\)|[\s-]\(?\s*(\d{3,5}))\s*\)?\s*$/)
+      if (!id) return { name: part.trim() }
+      const raw = (id[1] ?? id[2]).trim()
+      const digits = raw.match(/\d{3,5}$/)
+      const name = part.slice(0, id.index).trim()
+      if (!/\d/.test(raw)) return { name: part.trim() }
+      return { name, staff_id: digits ? digits[0] : raw }
+    })
+    .filter((f) => f.name)
 
-  if (parts.length === 0) return null
+  if (list.length === 0) return { faculty: '' }
+  if (list.length === 1) {
+    return { faculty: list[0].name, ...(list[0].staff_id ? { staff_id: list[0].staff_id } : {}) }
+  }
+  return { faculty: list }
+}
 
-  const parsedList = parts.map((part) => {
-    const match = part.match(/^(.*?)(?:\s*\(([^)]+)\))?$/)
-    if (match) {
-      const name = cleanStr(match[1])
-      const staff_id = match[2] ? cleanStr(match[2]) : null
-      return staff_id ? { name, staff_id } : { name }
+/** Grid indexed from A1, so row and column numbers line up with merged ranges. */
+function readGrid(sheet) {
+  if (!sheet?.['!ref']) return null
+  const range = XLSX.utils.decode_range(sheet['!ref'])
+  range.s = { r: 0, c: 0 }
+  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, blankrows: true, defval: null, range })
+  const mergeAt = new Map()
+  for (const m of sheet['!merges'] || []) {
+    for (let r = m.s.r; r <= m.e.r; r++) {
+      for (let c = m.s.c; c <= m.e.c; c++) mergeAt.set(`${r},${c}`, m)
     }
-    return { name: part }
+  }
+  return {
+    rows,
+    mergeAt,
+    // Excel hides whatever sits under a merge, so ignore those cells
+    text(r, c) {
+      const m = mergeAt.get(`${r},${c}`)
+      if (m && (m.s.r !== r || m.s.c !== c)) return ''
+      return cleanStr(rows[r]?.[c])
+    },
+  }
+}
+
+function findLayout(grid) {
+  for (let r = 0; r < Math.min(30, grid.rows.length); r++) {
+    const row = grid.rows[r] || []
+    const dayCol = row.findIndex((v) => /^DAY\b/i.test(cleanStr(v)))
+    if (dayCol === -1) continue
+    const timeCols = row.map((v, c) => (TIME_RANGE.test(cleanStr(v)) ? c : -1)).filter((c) => c > dayCol)
+    if (timeCols.length === 0) continue
+
+    const dayRows = []
+    for (let d = r + 1; d < Math.min(r + 12, grid.rows.length); d++) {
+      const label = cleanStr(grid.rows[d]?.[dayCol]).toUpperCase()
+      const day = DAYS.find((name) => label.startsWith(name.slice(0, 3).toUpperCase()))
+      if (day) dayRows.push({ r: d, day })
+    }
+    if (dayRows.length === 0) continue
+    return { headerRow: r, dayCol, timeCols, dayRows }
+  }
+  return null
+}
+
+/** Ordered columns of the timetable, one of which may be marked as lunch. */
+function findColumns(grid, { headerRow, timeCols, dayRows }) {
+  const cols = []
+  for (let c = timeCols[0]; c <= timeCols[timeCols.length - 1]; c++) {
+    const header = cleanStr(grid.rows[headerRow]?.[c])
+    const texts = [header, cleanStr(grid.rows[headerRow - 1]?.[c]), ...dayRows.map((d) => grid.text(d.r, c))]
+    const lunchText = texts.find((t) => /^LUNCH/i.test(t))
+    if (!timeCols.includes(c) && !lunchText) continue
+    cols.push({ c, time: parseTime24(header), isLunch: Boolean(lunchText), lunchText })
+  }
+
+  // Unlabelled lunch: a column left empty all week (usually one tall merged cell)
+  if (!cols.some((col) => col.isLunch)) {
+    const empty = cols.slice(1, -1).find((col) =>
+      dayRows.every(({ r }) => {
+        const m = grid.mergeAt.get(`${r},${col.c}`)
+        return !cleanStr(grid.rows[r]?.[col.c]) && (!m || m.s.c === col.c)
+      })
+    )
+    if (empty) empty.isLunch = true
+  }
+
+  // A "LUNCH" header with no time takes it from the cell text, else the gap around it
+  cols.forEach((col, i) => {
+    if (col.time || !col.isLunch) return
+    col.time =
+      parseTime24(col.lunchText) ||
+      `${cols[i - 1]?.time.split('-')[1] || '12:20'}-${cols[i + 1]?.time.split('-')[0] || '13:00'}`
   })
-
-  if (parsedList.length === 1) {
-    return {
-      faculty: parsedList[0].name,
-      ...(parsedList[0].staff_id ? { staff_id: parsedList[0].staff_id } : {}),
-    }
-  }
-
-  return { faculty: parsedList }
+  return cols.filter((col) => col.time)
 }
 
-export function parseTimetableSheet(sheet, sheetName) {
-  const xlsxLib = XLSX.utils ? XLSX : (XLSX.default || XLSX)
-  const rows = xlsxLib.utils.sheet_to_json(sheet, { header: 1 })
-  if (!rows || rows.length < 10) return null
+function readDay(grid, r, cols) {
+  const sessions = []
+  let current = null
+  let coveredTo = -1
 
-  // 1. Identify sheet metadata from SheetName and top header rows
-  let academic_year = '2026-27'
-  let semester = 'II Year I Semester'
-  let branch = ''
-  let effective_from = ''
+  for (const col of cols) {
+    if (col.isLunch) {
+      sessions.push({ time: col.time, subject: 'LUNCH' })
+      current = null
+      continue
+    }
+    const [start, end] = col.time.split('-')
+    const period = cols.filter((x) => !x.isLunch).indexOf(col) + 1
+    let value = grid.text(r, col.c)
+    const merge = grid.mergeAt.get(`${r},${col.c}`)
+    if (value) coveredTo = merge ? merge.e.c : col.c
+    else if (col.c <= coveredTo && current) value = current.subject
 
-  // Extract from sheetName first as fallback
-  const sheetYearMatch = sheetName.match(/^(I{1,3}|IV)/i)
-  if (sheetYearMatch) {
-    const y = sheetYearMatch[1].toUpperCase()
-    if (y === 'IV') semester = 'IV Year I Semester'
-    else if (y === 'III') semester = 'III Year I Semester'
-    else if (y === 'II') semester = 'II Year I Semester'
-    else if (y === 'I') semester = 'I Year I Semester'
-  }
-
-  // Scan top 15 rows for metadata
-  for (let r = 0; r < Math.min(15, rows.length); r++) {
-    const text = (rows[r] || []).map(cleanStr).join(' ')
-    if (!text) continue
-
-    const ayMatch = text.match(/A\.?Y\.?\s*[:\-]?\s*([0-9]{4}\s*[-/]\s*[0-9]{2,4})/i)
-    if (ayMatch) academic_year = ayMatch[1].replace(/\s+/g, '')
-
-    const wefMatch = text.match(/w\.?e\.?f\s*[:\-]?\s*([0-9]{1,2}[-/.]\s*[0-9]{1,2}[-/.]\s*[0-9]{2,4})/i)
-    if (wefMatch) effective_from = formatExcelDate(wefMatch[1])
-
-    const secMatch = text.match(/Section\s*[:\-]?\s*([A-Za-z0-9]+)/i)
-
-    if (text.match(/IV\s+Year/i)) semester = 'IV Year I Semester'
-    else if (text.match(/III\s+Year/i)) semester = 'III Year I Semester'
-    else if (text.match(/II\s+Year/i)) semester = 'II Year I Semester'
-    else if (text.match(/I\s+Year/i)) semester = 'I Year I Semester'
-
-    if (text.match(/II\s+Sem/i)) semester = semester.replace('I Semester', 'II Semester')
-
-    if (text.includes('B.Tech DS') || text.includes('DATA SCIENCE') || (text.includes('DS') && text.includes('Semester'))) {
-      if (secMatch) branch = `DS Section ${secMatch[1]}`
-      else if (!branch) branch = 'DS'
-    } else if (text.includes('CSBS') || sheetName.includes('CSBS')) {
-      if (secMatch) branch = `CSBS Section ${secMatch[1]}`
-      else if (!branch) branch = 'CSBS'
+    if (!value) {
+      current = null
+    } else if (current && current.subject === value) {
+      current.time = `${current.time.split('-')[0]}-${end}`
+      current.periods.push(period)
+    } else {
+      current = { time: `${start}-${end}`, periods: [period], subject: value }
+      sessions.push(current)
     }
   }
+  return sessions
+}
 
-  if (!branch) {
-    if (sheetName.includes('CSBS')) branch = 'CSBS'
-    else {
-      const dsMatch = sheetName.match(/DS-?([A-Za-z0-9]+)/i)
-      if (dsMatch) branch = `DS Section ${dsMatch[1]}`
-      else branch = sheetName
-    }
-  }
+/** Rooms and coordinators sit to the right of the timetable, in varying shapes. */
+function readSidePanel(grid, { headerRow, dayRows }, lastCol) {
+  const theory = {}
+  const labs = {}
+  const info = {}
+  const lastRow = dayRows[dayRows.length - 1].r
+  const isRoom = (t) => /^\d{3,4}(\s*[/,&]\s*\d{1,4})*$/.test(t)
+  let theoryColumn = -1
 
-  // 2. Find DAY header row and Time / Period rows
-  let dayHeaderRowIdx = -1
-  for (let r = 0; r < Math.min(20, rows.length); r++) {
-    const row = rows[r] || []
-    if (row.some((c) => cleanStr(c).match(/^DAY\b|^DAY\s*[\/\-]/i))) {
-      dayHeaderRowIdx = r
-      break
-    }
-  }
+  for (let r = Math.max(0, headerRow - 1); r <= lastRow; r++) {
+    for (let c = lastCol + 1; c < (grid.rows[r]?.length || 0); c++) {
+      const raw = String(grid.rows[r][c] ?? '')
+      const text = grid.text(r, c)
+      if (!text) continue
 
-  // If not found by DAY header, find by first MONDAY cell in col 0 or col 1
-  if (dayHeaderRowIdx === -1) {
-    for (let r = 0; r < Math.min(25, rows.length); r++) {
-      const row = rows[r] || []
-      if (cleanStr(row[0]).match(/^MONDAY/i) || cleanStr(row[1]).match(/^MONDAY/i)) {
-        dayHeaderRowIdx = r - 1
-        break
+      if (/^THEORY/i.test(text)) {
+        const next = grid.text(r, c + 1)
+        if (isRoom(next)) dayRows.forEach((d) => (theory[d.day] = next))
+        else theoryColumn = c
+        continue
       }
-    }
-  }
-
-  if (dayHeaderRowIdx === -1) return null
-
-  // Determine timeRow and periodRow
-  let timeRow = rows[dayHeaderRowIdx] || []
-  let periodNumRow = rows[dayHeaderRowIdx - 1] || []
-
-  // Check if dayHeaderRowIdx actually has period numbers and next row has times
-  if (timeRow.some((c) => typeof c === 'number' && c >= 1 && c <= 8)) {
-    periodNumRow = timeRow
-    timeRow = rows[dayHeaderRowIdx + 1] || []
-    dayHeaderRowIdx = dayHeaderRowIdx + 1
-  }
-
-  // Detect time columns dynamically
-  const timeSlots = []
-  let lunchSlot = null
-  let pCounter = 1
-
-  for (let c = 1; c < timeRow.length; c++) {
-    const rawVal = cleanStr(timeRow[c])
-    const numVal = periodNumRow[c]
-
-    if (rawVal.match(/\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}/)) {
-      const parsedTime = parseTime24(rawVal)
-      const isLunchTime =
-        cleanStr(numVal).toUpperCase().includes('LUNCH') ||
-        rawVal.toUpperCase().includes('LUNCH') ||
-        ((numVal === null || numVal === undefined || numVal === '') &&
-          (rawVal.includes('11:30') || rawVal.includes('12:20') || rawVal.includes('12:45') || rawVal.includes('1:00')))
-
-      if (isLunchTime && !lunchSlot) {
-        lunchSlot = { col: c, time: parsedTime }
-      } else {
-        const periodNum = typeof numVal === 'number' ? numVal : pCounter++
-        timeSlots.push({ period: periodNum, col: c, time: parsedTime })
-      }
-    }
-  }
-
-  if (timeSlots.length === 0) return null
-
-  const working_hours = {
-    periods: timeSlots.map((p) => ({ period: p.period, time: p.time })),
-    lunch: lunchSlot ? lunchSlot.time : '11:30-12:10',
-  }
-
-  // 3. Find Room Columns (Theory / Lab / Coordinators)
-  let theoryCol = -1
-  let labCol = -1
-
-  for (let c = 0; c < timeRow.length; c++) {
-    const h1 = cleanStr(timeRow[c]).toUpperCase()
-    const h2 = cleanStr(periodNumRow[c]).toUpperCase()
-    if (h1.includes('THEORY') || h2.includes('THEORY')) theoryCol = c
-    if (h1.includes('LAB') || h2.includes('LAB') || h1.includes('ROOM NO')) {
-      if (h1.includes('THEORY')) theoryCol = c
-      else if (labCol === -1) labCol = c
-    }
-  }
-
-  const maxTimeCol = Math.max(...timeSlots.map((s) => s.col), lunchSlot ? lunchSlot.col : 0)
-  if (theoryCol === -1) theoryCol = maxTimeCol + 1
-  if (labCol === -1) labCol = maxTimeCol + 2
-
-  // 4. Parse Days Timetable
-  const daysOfWeek = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-  const timetable = {}
-  const theoryRooms = {}
-  const labRooms = {}
-  let class_coordinator = ''
-  let year_coordinator = ''
-
-  for (let r = dayHeaderRowIdx + 1; r < Math.min(dayHeaderRowIdx + 12, rows.length); r++) {
-    const row = rows[r] || []
-    const col0 = cleanStr(row[0]).toUpperCase()
-    const col1 = cleanStr(row[1]).toUpperCase()
-
-    let matchedDay = daysOfWeek.find((d) => col0.startsWith(d.toUpperCase()) || col0 === d.slice(0, 3).toUpperCase())
-    let dayColOffset = 0
-    if (!matchedDay) {
-      matchedDay = daysOfWeek.find((d) => col1.startsWith(d.toUpperCase()) || col1 === d.slice(0, 3).toUpperCase())
-      if (matchedDay) dayColOffset = 1
-    }
-    if (!matchedDay) continue
-
-    if (row[theoryCol] !== undefined && row[theoryCol] !== null && String(row[theoryCol]).trim() !== '') {
-      theoryRooms[matchedDay] = cleanStr(row[theoryCol])
-    }
-
-    for (let c = labCol; c < row.length; c++) {
-      if (row[c] !== undefined && row[c] !== null) {
-        const cellText = String(row[c])
-        const ccMatch = cellText.match(/Class Coordinator\s*[:\-]?\s*[\r\n]*\s*(.+)/i)
-        if (ccMatch && !class_coordinator) class_coordinator = cleanStr(ccMatch[1])
-
-        const ycMatch = cellText.match(/Year Coordinator\s*[:\-]?\s*[\r\n]*\s*(.+)/i)
-        if (ycMatch && !year_coordinator) year_coordinator = cleanStr(ycMatch[1])
-
-        const lines = cellText.split(/[\r\n]+/)
-        for (const line of lines) {
-          const cleaned = cleanStr(line)
-          if (!cleaned.match(/Coordinator/i) && cleaned.includes(':')) {
-            const [labName, labRoom] = cleaned.split(':').map(cleanStr)
-            if (labName && labRoom) {
-              labRooms[labName] = labRoom
-            }
-          }
-        }
-      }
-    }
-
-    const sessions = []
-    const orderedSlots = [...timeSlots]
-    if (lunchSlot) {
-      orderedSlots.push({ period: 'LUNCH', col: lunchSlot.col, time: lunchSlot.time })
-    }
-    orderedSlots.sort((a, b) => a.col - b.col)
-
-    let idx = 0
-    while (idx < orderedSlots.length) {
-      const slot = orderedSlots[idx]
-      if (slot.period === 'LUNCH') {
-        sessions.push({
-          time: slot.time,
-          subject: 'LUNCH',
-        })
-        idx++
+      if (/^LABS?$/i.test(text) && isRoom(grid.text(r, c + 1))) {
+        labs.Labs = grid.text(r, c + 1)
         continue
       }
 
-      const cellVal = cleanStr(row[slot.col + dayColOffset])
-      if (cellVal) {
-        let span = 1
-        while (
-          idx + span < orderedSlots.length &&
-          orderedSlots[idx + span].period !== 'LUNCH' &&
-          (!cleanStr(row[orderedSlots[idx + span].col + dayColOffset]) ||
-            cleanStr(row[orderedSlots[idx + span].col + dayColOffset]) === cellVal)
-        ) {
-          span++
-        }
+      const coordinator = text.match(/(Class|Year)\s*Co-?\s*ordinator\s*:?\s*(.*)$/i)
+      if (coordinator) {
+        let name = coordinator[2].trim()
+        // Name written in a lower cell rather than the same one
+        for (let k = r + 1; !name && k <= Math.min(r + 3, lastRow); k++) name = grid.text(k, c)
+        if (name) info[`${coordinator[1].toLowerCase()}_coordinator`] = name
+        continue
+      }
 
-        const startSlot = orderedSlots[idx]
-        const endSlot = orderedSlots[idx + span - 1]
-        const startTime = startSlot.time.split('-')[0]
-        const endTime = endSlot.time.split('-')[1]
-
-        const periods = []
-        for (let k = 0; k < span; k++) {
-          periods.push(orderedSlots[idx + k].period)
-        }
-
-        sessions.push({
-          time: `${startTime}-${endTime}`,
-          periods,
-          subject: cellVal,
-        })
-
-        idx += span
-      } else {
-        idx++
+      for (const line of raw.split(/[\r\n]+|\s{3,}/)) {
+        const lab = cleanStr(line).match(/^(.*\bLAB)\s*:\s*(.+)$/i)
+        if (lab) labs[lab[1]] = lab[2]
       }
     }
-
-    timetable[matchedDay] = sessions
   }
 
-  // 5. Courses Table & Almanac Table
-  let courseHeaderRowIdx = -1
-  for (let r = dayHeaderRowIdx + 5; r < rows.length; r++) {
-    const row = rows[r] || []
-    if (row.some((c) => cleanStr(c).match(/Course Code/i))) {
-      courseHeaderRowIdx = r
-      break
+  if (theoryColumn !== -1) {
+    for (const d of dayRows) {
+      const room = grid.text(d.r, theoryColumn)
+      if (isRoom(room)) theory[d.day] = room
     }
   }
+  return { theory, labs, ...info }
+}
+
+function readCourses(grid, fromRow) {
+  const headerRow = grid.rows.findIndex(
+    (row, r) => r > fromRow && row?.some((v) => /^(Course|Subj(ect)?)\s*Code/i.test(cleanStr(v)))
+  )
+  if (headerRow === -1) return []
+
+  const header = grid.rows[headerRow].map(cleanStr)
+  const find = (re) => header.findIndex((h) => re.test(h))
+  const codeCol = find(/^(Course|Subj(ect)?)\s*Code/i)
+  const shortCol = find(/short\s*form|^code$|^course$/i)
+  const nameCol = find(/(course|subject)\s*name/i)
+  const facultyCol = find(/faculty/i)
 
   const courses = []
-  const academic_calendar = []
-
-  if (courseHeaderRowIdx !== -1) {
-    const courseHeaderRow = rows[courseHeaderRowIdx] || []
-    let facultyCol = -1
-    let almanacCol = -1
-
-    for (let c = 0; c < courseHeaderRow.length; c++) {
-      const h = cleanStr(courseHeaderRow[c]).toUpperCase()
-      if (h.includes('FACULTY')) facultyCol = c
-      if (h.includes('ALMANAC') || h.includes('ACADEMIC')) almanacCol = c
-    }
-
-    if (facultyCol === -1) facultyCol = 4
-    if (almanacCol === -1) almanacCol = 6
-
-    for (let r = courseHeaderRowIdx + 1; r < rows.length; r++) {
-      const row = rows[r] || []
-      const code = cleanStr(row[0])
-      const shortform = cleanStr(row[1])
-      const courseName = cleanStr(row[2])
-      const facultyVal = row[facultyCol]
-
-      if ((code || shortform) && !code.match(/TIME TABLE|HOD|DAA/i)) {
-        const parsedFac = parseFaculty(facultyVal)
-        courses.push({
-          course_code: code || shortform,
-          shortform: shortform || code,
-          course_name: courseName || shortform || code,
-          ...(parsedFac || {}),
-        })
-      }
-
-      const eventName = cleanStr(row[almanacCol])
-      let dateVal = null
-      for (let c = almanacCol + 1; c < row.length; c++) {
-        if (row[c] !== undefined && row[c] !== null && String(row[c]).trim() !== '') {
-          dateVal = row[c]
-          break
-        }
-      }
-
-      if (eventName && !eventName.match(/TIME TABLE|HOD|DAA|COORDINATOR/i)) {
-        const formattedDate = formatExcelDate(dateVal)
-        if (formattedDate) {
-          const rangeMatch = formattedDate.match(/^(\d{2}-\d{2}-\d{4})\s+to\s+(\d{2}-\d{2}-\d{4})(?:\s*\((.*?)\))?/i)
-          if (rangeMatch) {
-            academic_calendar.push({
-              event: eventName,
-              start_date: rangeMatch[1],
-              end_date: rangeMatch[2],
-              ...(rangeMatch[3] ? { duration: rangeMatch[3].trim() } : {}),
-            })
-          } else if (eventName.match(/Submission.*before/i) || eventName.match(/deadline/i)) {
-            academic_calendar.push({
-              event: eventName,
-              deadline: formattedDate,
-            })
-          } else {
-            academic_calendar.push({
-              event: eventName,
-              date: formattedDate,
-            })
-          }
-        }
-      }
-    }
+  for (let r = headerRow + 1; r < grid.rows.length; r++) {
+    const code = grid.text(r, codeCol)
+    const short = shortCol === -1 ? '' : grid.text(r, shortCol)
+    const name = nameCol === -1 ? '' : grid.text(r, nameCol)
+    const isCourse = /\d|^VAC$/i.test(code) || (!code && short && name)
+    if (!isCourse || !(name || short)) continue
+    courses.push({
+      course_code: code || short,
+      shortform: short || code,
+      course_name: name || short,
+      ...parseFaculty(facultyCol === -1 ? '' : grid.text(r, facultyCol)),
+    })
   }
+  return courses
+}
+
+function readCalendar(grid, fromRow) {
+  let col = -1
+  let row = fromRow
+  for (; row < grid.rows.length && col === -1; row++) {
+    col = (grid.rows[row] || []).findIndex((v) => /^(Academic\s+)?Almanac/i.test(cleanStr(v)))
+  }
+  if (col === -1) return []
+
+  const events = []
+  for (let r = row; r < grid.rows.length; r++) {
+    const event = grid.text(r, col)
+    if (!event) continue
+    let dates = []
+    for (let c = col + 1; c < (grid.rows[r]?.length || 0) && dates.length === 0; c++) {
+      if (grid.text(r, c)) dates = parseDates(grid.rows[r][c])
+    }
+    if (dates.length === 0) continue
+    if (dates.length > 1) events.push({ event, start_date: dates[0], end_date: dates[1] })
+    else if (/submission|before|deadline/i.test(event)) events.push({ event, deadline: dates[0] })
+    else events.push({ event, date: dates[0] })
+  }
+  return events
+}
+
+// "CSE-I" or "CSE - A", but not the semester in "CIVIL - I Sem"
+const SECTION_AFTER_BRANCH = /\b(?:AIML|CSBS|CSE|DS|ECE|EEE|IT|MECH|CIVIL)\s*-\s*([A-Z])\b(?!\s*(?:Sem|Year))/
+
+/** First pair of consecutive years, as YYYY-YY. Dates such as 2026-12 do not qualify. */
+function findAcademicYear(text) {
+  for (const m of text.matchAll(/(?<!\d)(20\d{2})\s*[-/\u2013]\s*((?:20)?\d{2})(?!\d)/g)) {
+    const end = m[2].slice(-2)
+    if (Number(end) === (Number(m[1]) + 1) % 100) return `${m[1]}-${end}`
+  }
+  return undefined
+}
+
+function readIdentity(grid, headerRow, sheetName, fileName) {
+  const lines = grid.rows
+    .slice(0, headerRow)
+    .flatMap((row) => (row || []).flatMap((v) => String(v ?? '').split(/[\r\n]+/)))
+    .map(cleanStr)
+    .filter(Boolean)
+  const header = lines.join(' | ')
+  const file = fileName.replace(/\.[^.]+$/, '')
+  // "IV -II SEM" style used in file names when the sheet omits the year
+  const fromFile = file.match(/\b(IV|III|II|I)\s*-\s*(II|I)\b/)
+
+  const year = (
+    header.match(/\b(IV|III|II|I)\s*(?:Year|Yr|B\.?\s*Tech)/i)?.[1] ||
+    fromFile?.[1] ||
+    file.match(/\b(IV|III|II|I)\s*(?:Year|Yr)/i)?.[1] ||
+    sheetName.trim().match(/^(IV|III|II|I)\b/)?.[1] ||
+    ''
+  ).toUpperCase()
+
+  const sem = (header.match(/\b(II|I)\s*-?\s*Sem/i)?.[1] || fromFile?.[2] || file.match(/\b(II|I)\s*Sem/i)?.[1] || '').toUpperCase()
+
+  const department = header.match(/Department of ([^|]+)/i)?.[1] || `${header} ${sheetName} ${file}`
+  const branch = DEPARTMENTS.find(([re]) => re.test(department))?.[1] || cleanStr(department).slice(0, 40)
+
+  const section = (
+    header.match(/Section\s*:?\s*-?\s*([A-Z])\b/i)?.[1] ||
+    header.match(SECTION_AFTER_BRANCH)?.[1] ||
+    sheetName.trim().match(SECTION_AFTER_BRANCH)?.[1] ||
+    sheetName.trim().match(/-\s*([A-H])$/)?.[1] ||
+    'A'
+  ).toUpperCase()
+
+  const wef = header.match(/w\.?\s*e\.?\s*f\.?\s*[:-]?\s*([^|]{6,20})/i)?.[1]
 
   return {
-    academic_year,
-    semester,
+    year,
+    sem,
     branch,
-    effective_from: effective_from || '06-08-2026',
-    classroom: {
-      theory: theoryRooms,
-      labs: labRooms,
-      class_coordinator: class_coordinator || null,
-      year_coordinator: year_coordinator || null,
-    },
-    working_hours,
-    timetable,
-    courses,
-    academic_calendar,
+    section,
+    academicYear: findAcademicYear(header),
+    fileAcademicYear: findAcademicYear(file),
+    effectiveFrom: wef ? parseDates(wef)[0] : undefined,
   }
 }
 
-export function convertTimetableWorkbook(workbook) {
-  const result = []
-  for (const sheetName of workbook.SheetNames) {
-    const sheet = workbook.Sheets[sheetName]
-    const classData = parseTimetableSheet(sheet, sheetName)
-    if (classData && Object.keys(classData.timetable).length > 0) {
-      result.push(classData)
-    }
+// "CAA3D Lab", "CAA3D L" and "caa3dlab" all compare equal
+const key = (s) => cleanStr(s).toUpperCase().replace(/\bLAB(ORATORY)?\b/g, 'L').replace(/[^A-Z0-9]/g, '')
+
+function acronyms(name) {
+  const lab = /\blab(oratory)?\b/i.test(name) ? 'L' : ''
+  const words = name.replace(/\blab(oratory)?\b/gi, '').match(/[A-Za-z0-9]+/g) || []
+  return [['and'], ['and', 'of']].map(
+    (skip) => words.filter((w) => !skip.includes(w.toLowerCase())).map((w) => w[0].toUpperCase()).join('') + lab
+  )
+}
+
+/**
+ * Some sheets list faculty initials in the code column, or spell a lab two ways.
+ * Makes timetable cells and course shortforms use the same text, so the importer
+ * can attach faculty. Returns the cells that match no course.
+ */
+function linkSubjects(timetable, courses) {
+  const sessions = Object.values(timetable).flat().filter((s) => s.subject !== 'LUNCH')
+  // "CN (1303)" is the subject CN in room 1303
+  for (const s of sessions) {
+    const m = s.subject.match(/^(.*?\S)\s*\(\s*(\d{3,4}(?:\s*\/\s*\d{1,4})?)\s*\)$/)
+    if (m) Object.assign(s, { subject: m[1], room: m[2] })
   }
-  return result
+  const labels = [...new Set(sessions.map((s) => s.subject))]
+  const matchers = [
+    (label, c) => cleanStr(c.shortform).toUpperCase() === label.toUpperCase(),
+    (label, c) => key(c.shortform) === key(label) || key(c.course_name) === key(label),
+    (label, c) => acronyms(c.course_name).includes(key(label)),
+    (label, c) => `${key(c.shortform)}L` === key(label),
+  ]
+
+  const unmatched = []
+  const exact = new Set(courses.filter((c) => labels.some((l) => matchers[0](l, c))))
+  const rename = new Map()
+  for (const label of labels) {
+    let course
+    for (const matches of matchers) {
+      const found = courses.filter((c) => matches(label, c))
+      if (found.length === 1) course = found[0]
+      if (found.length) break
+    }
+    if (!course) {
+      unmatched.push(label)
+      continue
+    }
+    if (!exact.has(course)) {
+      course.shortform = label
+      exact.add(course)
+    }
+    rename.set(label, course.shortform)
+  }
+  for (const s of sessions) s.subject = rename.get(s.subject) || s.subject
+  return unmatched
+}
+
+export function parseTimetableSheet(sheet, sheetName, fileName = '') {
+  const grid = readGrid(sheet)
+  const layout = grid && findLayout(grid)
+  if (!layout) return null
+
+  const cols = findColumns(grid, layout)
+  const periods = cols.filter((c) => !c.isLunch).map((c, i) => ({ period: i + 1, time: c.time }))
+  const lunch = cols.find((c) => c.isLunch)
+
+  const timetable = {}
+  for (const { r, day } of layout.dayRows) timetable[day] = readDay(grid, r, cols)
+
+  const lastDayRow = layout.dayRows[layout.dayRows.length - 1].r
+  const courses = readCourses(grid, lastDayRow)
+  const id = readIdentity(grid, layout.headerRow, sheetName, fileName)
+  const unmatched = linkSubjects(timetable, courses)
+
+  // Guessing any of these could overwrite a different class, so they block the import
+  const errors = []
+  if (!id.year) errors.push('Year not found in the sheet header')
+  if (!id.sem) errors.push('Semester not found in the sheet header')
+  if (!id.academicYear) errors.push('Academic year not found in the sheet header (for example "AY: 2026-27")')
+
+  const warnings = []
+  if (id.academicYear && id.fileAcademicYear && id.academicYear !== id.fileAcademicYear) {
+    warnings.push(`Sheet says ${id.academicYear} but the file name says ${id.fileAcademicYear}`)
+  }
+  if (!id.effectiveFrom) warnings.push('"w.e.f." date not found, used today')
+  if (!lunch) warnings.push('No lunch column found')
+  if (courses.length === 0) warnings.push('No course table found')
+  if (unmatched.length) warnings.push(`No course or faculty listed for: ${unmatched.join(', ')}`)
+
+  return {
+    academic_year: id.academicYear || '',
+    semester: `${id.year || 'I'} Year ${id.sem || 'I'} Semester`,
+    branch: `${id.branch} Section ${id.section}`,
+    effective_from: id.effectiveFrom || parseDates(new Date().toLocaleDateString('en-GB'))[0],
+    classroom: readSidePanel(grid, layout, cols[cols.length - 1].c),
+    working_hours: { periods, lunch: lunch?.time || '12:20-13:00' },
+    timetable,
+    courses,
+    academic_calendar: readCalendar(grid, lastDayRow),
+    warnings,
+    errors,
+  }
+}
+
+export function convertTimetableWorkbook(workbook, fileName = '') {
+  return workbook.SheetNames.map((name) => parseTimetableSheet(workbook.Sheets[name], name, fileName)).filter(
+    (c) => c && Object.values(c.timetable).some((day) => day.some((s) => s.subject !== 'LUNCH'))
+  )
 }

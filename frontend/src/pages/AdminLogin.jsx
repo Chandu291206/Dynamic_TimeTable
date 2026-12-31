@@ -44,20 +44,20 @@ export default function AdminLogin() {
         navigate('/')
       }
     } catch (err) {
-      setError(err.message || 'Administrator sign-in failed. Check credentials.')
+      setError(err.message || 'Sign-in failed. Check your username and password.')
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <section className="login-page" aria-labelledby="admin-login-heading">
+    <section className="login-page" aria-labelledby="staff-login-heading">
       <div className="login-card login-card--admin">
         <Link className="back-link" to="/">← All classes</Link>
-        <p className="kicker kicker--admin">System Administration</p>
-        <h1 id="admin-login-heading">Sign in to Administrator Portal</h1>
+        <p className="kicker kicker--admin">GRIET Timetable Portal</p>
+        <h1 id="staff-login-heading">Staff sign in</h1>
         <p className="login-desc">
-          Manage faculty directories, course subjects, academic classes, timetable slots, and Class Representative accounts.
+          Sign in with your administrator, HOD, faculty, or class representative account. You will be routed to your workspace automatically.
         </p>
 
         {error && (
@@ -69,14 +69,14 @@ export default function AdminLogin() {
 
         <form onSubmit={handleSubmit} className="auth-form" noValidate>
           <div className="form-group">
-            <label htmlFor="admin-username" className="field-label">Administrator Username</label>
+            <label htmlFor="admin-username" className="field-label">Username</label>
             <input
               id="admin-username"
               type="text"
               className="text-input"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="e.g. admin"
+              placeholder="Enter your username"
               autoComplete="username"
               required
               disabled={submitting}
@@ -99,15 +99,9 @@ export default function AdminLogin() {
           </div>
 
           <button type="submit" className="button auth-submit-btn button--admin" disabled={submitting}>
-            {submitting ? 'Verifying credentials…' : 'Access Administrator Console →'}
+            {submitting ? 'Verifying credentials…' : 'Sign in →'}
           </button>
         </form>
-
-        <div className="login-footer-hint">
-          <p>
-            Looking for Class Representative workspace? <Link to="/cr/login">CR sign-in</Link>
-          </p>
-        </div>
       </div>
     </section>
   )

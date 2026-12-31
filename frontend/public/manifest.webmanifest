@@ -1,0 +1,16 @@
+{
+  "name": "GRIET Timetable",
+  "short_name": "Timetable",
+  "description": "Class and faculty timetable viewer for GRIET",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4efe4",
+  "theme_color": "#17253f",
+  "icons": [
+    {
+      "src": "/TT_logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

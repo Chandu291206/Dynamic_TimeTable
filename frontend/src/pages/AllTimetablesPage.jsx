@@ -25,6 +25,7 @@ export default function AllTimetablesPage() {
   }
 
   useEffect(() => {
+    document.title = 'All Timetables · GRIET Timetable'
     const controller = new AbortController()
     setLoading(true)
     setError('')

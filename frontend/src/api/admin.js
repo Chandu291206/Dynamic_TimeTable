@@ -24,6 +24,7 @@ export const deleteSubject = (id, options) => apiDelete(`/api/admin/subjects/${i
 export const getAdminClasses = (options) => apiGet('/api/admin/classes', options)
 export const createClass = (data, options) => apiPost('/api/admin/classes', data, options)
 export const uploadTimetable = (data, options) => apiPost('/api/admin/timetable/upload', data, options)
+export const previewTimetableUpload = (data, options) => apiPost('/api/admin/timetable/upload/preview', data, options)
 export const updateClass = (id, data, options) => apiPut(`/api/admin/classes/${id}`, data, options)
 export const clearClassTimetable = (id, options) => apiDelete(`/api/admin/classes/${id}/timetable`, options)
 export const deleteClass = (id, options) => apiDelete(`/api/admin/classes/${id}`, options)

@@ -1,3 +1,4 @@
+import { facultyNames } from '../../utils/faculty.js'
 function formatDate(dateStr) {
   try {
     return new Intl.DateTimeFormat('en-IN', {
@@ -47,7 +48,7 @@ export default function OverrideList({ overrides = [], loading = false, onDelete
         <ul className="override-items-list" aria-label="Upcoming timetable overrides">
           {overrides.map((override) => {
             const subjectName = override.subject?.name || '---'
-            const facultyName = override.faculty?.name || 'TBA'
+            const facultyName = facultyNames(override)
             const timeString = `${override.startTime} – ${override.endTime}`
             const dateDisplay = formatDate(override.date)
 

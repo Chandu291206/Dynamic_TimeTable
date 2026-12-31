@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import FacultyDetailsDialog from '../components/FacultyDetailsDialog.jsx'
 import TimetableGrid from '../components/TimetableGrid.jsx'
 import TimetableSkeleton from '../components/TimetableSkeleton.jsx'
@@ -7,11 +7,14 @@ import WeeklyTimetableGrid from '../components/WeeklyTimetableGrid.jsx'
 import useTimetable from '../hooks/useTimetable.js'
 import useWeeklyTimetable from '../hooks/useWeeklyTimetable.js'
 import { clearDefaultClassId, getDefaultClassId, setDefaultClassId } from '../utils/defaultClass.js'
+import { apiUrl } from '../api/client.js'
+import { istNowMinutes, todayIst } from '../utils/dates.js'
+import { formatRoom } from '../utils/roomUtils.js'
 
-function todayIso() {
-  const date = new Date()
-  const offset = date.getTimezoneOffset() * 60000
-  return new Date(date.getTime() - offset).toISOString().slice(0, 10)
+function toMinutes(hhmm) {
+  if (!hhmm || !hhmm.includes(':')) return -1
+  const [h, m] = hhmm.split(':').map(Number)
+  return h * 60 + m
 }
 
 function formatDay(date) {
@@ -42,15 +45,36 @@ function shiftDate(dateStr, days) {
 }
 
 function isCurrentWeek(startStr, endStr) {
-  const today = todayIso()
+  const today = todayIst()
   return startStr && endStr && today >= startStr && today <= endStr
 }
 
 export default function TimetablePage() {
   const { classId } = useParams()
   const navigate = useNavigate()
-  const [viewMode, setViewMode] = useState('day') // 'day' | 'week'
-  const [date, setDate] = useState(todayIso)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const rawView = searchParams.get('view')
+  const rawDate = searchParams.get('date')
+  const viewMode = rawView === 'week' ? 'week' : 'day'
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || '') ? rawDate : todayIst()
+
+  const setViewMode = (nextView) => {
+    setSearchParams({ view: nextView, date }, { replace: true })
+  }
+
+  const setDate = (nextOrUpdater) => {
+    const nextDate = typeof nextOrUpdater === 'function' ? nextOrUpdater(date) : nextOrUpdater
+    if (nextDate) {
+      setSearchParams({ view: viewMode, date: nextDate }, { replace: true })
+    }
+  }
+
+  const [nowMin, setNowMin] = useState(() => istNowMinutes())
+  useEffect(() => {
+    const timer = setInterval(() => setNowMin(istNowMinutes()), 30000)
+    return () => clearInterval(timer)
+  }, [])
+
   const [selectedSlot, setSelectedSlot] = useState(null)
   const [selectedSlotDay, setSelectedSlotDay] = useState('')
   const [defaultClassId, setDefaultClassState] = useState(() => getDefaultClassId())
@@ -83,7 +107,15 @@ export default function TimetablePage() {
   const activeRetry = viewMode === 'day' ? daily.retry : weekly.retry
   const classLabel = (viewMode === 'day' ? daily.data?.class?.label : weekly.data?.class?.label) || 'Class timetable'
 
-  const currentToday = todayIso()
+  useEffect(() => {
+    document.title = `${classLabel} · Timetable`
+  }, [classLabel])
+
+  const lastUpdatedLabel = activeStatus === 'ready'
+    ? new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(new Date())
+    : null
+
+  const currentToday = todayIst()
   const isToday = date === currentToday
   const dayLabel = formatDay(date)
   const isSunday = new Date(`${date}T12:00:00`).getDay() === 0
@@ -109,6 +141,14 @@ export default function TimetablePage() {
           </button>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+            <a
+              href={apiUrl(`/api/timetable/${encodeURIComponent(classId)}/ics?date=${encodeURIComponent(date)}`)}
+              className="button button--secondary"
+              style={{ padding: '0.4rem 0.75rem', fontSize: '0.84rem' }}
+              download={`timetable-${classId}.ics`}
+            >
+              Export .ics
+            </a>
             <button
               type="button"
               onClick={handleToggleDefault}
@@ -187,7 +227,7 @@ export default function TimetablePage() {
                 <button
                   type="button"
                   className="today-shortcut-btn"
-                  onClick={() => setDate(todayIso())}
+                  onClick={() => setDate(todayIst())}
                   title="Jump to today's schedule"
                 >
                   Today
@@ -197,7 +237,7 @@ export default function TimetablePage() {
                 <button
                   type="button"
                   className="today-shortcut-btn"
-                  onClick={() => setDate(todayIso())}
+                  onClick={() => setDate(todayIst())}
                   title="Jump to current week"
                 >
                   This week
@@ -295,28 +335,71 @@ export default function TimetablePage() {
           </div>
         )}
 
-        {viewMode === 'day' && activeStatus === 'ready' && !isSunday && daily.data.slots.length > 0 && (
-          <>
-            <div className="schedule-summary-bar">
-              <p className="schedule-count">
-                <b>{daily.data.slots.length}</b>{' '}
-                {daily.data.slots.length === 1 ? 'session' : 'sessions'} in order of start time{' '}
-                <span aria-hidden="true">·</span> Click any session for faculty profile & details
-              </p>
-              {daily.data.slots.some((s) => s.isOverride) && (
-                <span className="override-legend-indicator">
-                  <span className="legend-dot is-override" aria-hidden="true" />
-                  Contains date-specific override
-                </span>
+        {viewMode === 'day' && activeStatus === 'ready' && !isSunday && daily.data.slots.length > 0 && (() => {
+          const slots = daily.data.slots
+          const isBreak = (s) => Boolean(s.isBreak || s.subject?.isBreak || s.subject?.code === 'LUNCH')
+          const nowSlot = isToday
+            ? slots.find((s) => {
+                const start = toMinutes(s.startTime)
+                const end = toMinutes(s.endTime)
+                return start !== -1 && end !== -1 && nowMin >= start && nowMin < end
+              })
+            : null
+          const nextSlot = isToday
+            ? slots.find((s) => !isBreak(s) && toMinutes(s.startTime) > nowMin)
+            : null
+
+          return (
+            <>
+              {isToday && (nowSlot || nextSlot) && (
+                <div className="now-next-card" role="region" aria-label="Current and upcoming class">
+                  {nowSlot && (
+                    <div className="now-next-item is-now">
+                      <span className="now-next-badge">Now · {toMinutes(nowSlot.endTime) - nowMin} min left</span>
+                      <strong>{isBreak(nowSlot) ? 'Lunch Break' : (nowSlot.subject?.name || nowSlot.subject?.code || 'Class')}</strong>
+                      {!isBreak(nowSlot) && (
+                        <span className="now-next-meta">
+                          {formatRoom(nowSlot.room, 'TBA')} · {nowSlot.startTime}–{nowSlot.endTime}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {nextSlot && (
+                    <div className="now-next-item is-next">
+                      <span className="now-next-badge is-next">
+                        Next · in {toMinutes(nextSlot.startTime) - nowMin} min
+                      </span>
+                      <strong>{nextSlot.subject?.name || nextSlot.subject?.code || 'Class'}</strong>
+                      <span className="now-next-meta">
+                        {formatRoom(nextSlot.room, 'TBA')} · {nextSlot.startTime}–{nextSlot.endTime}
+                      </span>
+                    </div>
+                  )}
+                </div>
               )}
-            </div>
-            <TimetableGrid
-              slots={daily.data.slots}
-              onOpen={(slot) => openDetails(slot, dayLabel)}
-              isToday={isToday}
-            />
-          </>
-        )}
+
+              <div className="schedule-summary-bar">
+                <p className="schedule-count">
+                  <b>{slots.length}</b>{' '}
+                  {slots.length === 1 ? 'session' : 'sessions'} in order of start time{' '}
+                  <span aria-hidden="true">·</span> Click any session for faculty profile & details
+                  {lastUpdatedLabel && <span className="last-updated-tag"> · Last updated {lastUpdatedLabel}</span>}
+                </p>
+                {slots.some((s) => s.isOverride) && (
+                  <span className="override-legend-indicator">
+                    <span className="legend-dot is-override" aria-hidden="true" />
+                    Contains date-specific override
+                  </span>
+                )}
+              </div>
+              <TimetableGrid
+                slots={slots}
+                onOpen={(slot) => openDetails(slot, dayLabel)}
+                isToday={isToday}
+              />
+            </>
+          )
+        })()}
 
         {/* WEEK VIEW CONTENT */}
         {viewMode === 'week' && activeStatus === 'ready' && totalWeeklySessions === 0 && (
@@ -334,7 +417,7 @@ export default function TimetablePage() {
               <button
                 type="button"
                 className="button"
-                onClick={() => setDate(todayIso())}
+                onClick={() => setDate(todayIst())}
               >
                 Go to current week
               </button>

@@ -1,9 +1,10 @@
+@import './styles/tokens.css';
 @import './App.css';
 
 :root {
   font-family: "Segoe UI", Candara, system-ui, sans-serif;
-  color: #17253f;
-  background: #f4efe4;
+  color: var(--ink);
+  background: var(--paper);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;

@@ -1,11 +1,15 @@
 import FacultyAvatar from './FacultyAvatar.jsx'
+import { facultyNames, slotFaculty } from '../utils/faculty.js'
+import { formatRoom } from '../utils/roomUtils.js'
 
 export default function TimetableCell({ slot, onOpen, isCurrent = false }) {
   const isLunch = Boolean(slot.isBreak || slot.subject?.isBreak || slot.subject?.code === 'LUNCH' || slot.subject?.name?.trim().toUpperCase() === 'LUNCH')
   const subject = isLunch ? 'LUNCH ' : (slot.subject?.code || slot.subject?.name || '---')
   const subjectFullName = isLunch ? 'Lunch Break' : (slot.subject?.name || slot.subject?.code || '')
-  const faculty = isLunch ? '' : (slot.faculty?.name || 'TBA')
+  const faculty = isLunch ? '' : facultyNames(slot)
+  const teachers = slotFaculty(slot)
   const time = `${slot.startTime} – ${slot.endTime}`
+  const roomLabel = isLunch ? '' : formatRoom(slot.room, 'TBA')
 
   return (
     <button
@@ -14,7 +18,7 @@ export default function TimetableCell({ slot, onOpen, isCurrent = false }) {
       onClick={() => (!isLunch && onOpen ? onOpen(slot) : undefined)}
       disabled={isLunch}
       title={subjectFullName}
-      aria-label={`${isCurrent ? 'Now in session: ' : ''}${time}, ${subjectFullName || subject}, ${faculty}.${isLunch ? '' : ' View class details'}`}
+      aria-label={`${isCurrent ? 'Now in session: ' : ''}${time}, ${subjectFullName || subject}${roomLabel ? `, ${roomLabel}` : ''}, ${faculty}.${isLunch ? '' : ' View class details'}`}
     >
       <div className={`timetable-cell-avatar-wrap${isLunch ? ' timetable-cell-avatar-wrap--lunch' : ''}`}>
         {isLunch ? (
@@ -22,7 +26,7 @@ export default function TimetableCell({ slot, onOpen, isCurrent = false }) {
             🍽️
           </span>
         ) : (
-          <FacultyAvatar faculty={slot.faculty} size="cell" />
+          (teachers.length ? teachers : [null]).map((f, i) => <FacultyAvatar key={i} faculty={f} size="cell" />)
         )}
       </div>
       <div className="timetable-cell-beside">
@@ -41,7 +45,10 @@ export default function TimetableCell({ slot, onOpen, isCurrent = false }) {
             </span>
           )}
         </div>
-        <span className="cell-faculty-name">{faculty}</span>
+        <div className="cell-meta-row">
+          <span className="cell-faculty-name">{faculty}</span>
+          {!isLunch && <span className="cell-room-tag">{roomLabel}</span>}
+        </div>
       </div>
       {!isLunch && <span className="cell-arrow" aria-hidden="true">↗</span>}
     </button>

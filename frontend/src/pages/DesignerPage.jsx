@@ -6,18 +6,13 @@ import useAuth from '../hooks/useAuth.js'
 export default function DesignerPage() {
   const { classId } = useParams()
   const navigate = useNavigate()
-  const { user, loading: authLoading, logout } = useAuth()
+  const { user, loading: authLoading } = useAuth()
 
   useEffect(() => {
     if (!authLoading && (!user || (user.role !== 'ADMIN' && user.role !== 'HOD'))) {
-      navigate('/admin/login', { replace: true })
+      navigate('/login', { replace: true })
     }
   }, [authLoading, user, navigate])
-
-  const handleSignOut = async () => {
-    await logout()
-    navigate('/admin/login')
-  }
 
   if (authLoading || (!user && !authLoading)) {
     return (
@@ -50,9 +45,6 @@ export default function DesignerPage() {
             <Link className="button button--secondary" to="/admin/dashboard">
               &larr; Admin Console
             </Link>
-            <button type="button" className="button sign-out-btn" onClick={handleSignOut}>
-              Sign out
-            </button>
           </div>
         </header>
 

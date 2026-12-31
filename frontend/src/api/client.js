@@ -1,10 +1,4 @@
-const TOKEN_KEY = 'tt_auth_token'
-
-const PROD_API_BASE = 'https://timetable-backend-hjhq.onrender.com'
-export const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL ||
-  (import.meta.env.PROD ? PROD_API_BASE : '')
-).replace(/\/+$/, '')
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
 
 export function apiUrl(path = '') {
   if (!path) return ''
@@ -13,30 +7,9 @@ export function apiUrl(path = '') {
   return `${API_BASE_URL}${normalized}`
 }
 
-export function getAuthToken() {
-  return localStorage.getItem(TOKEN_KEY)
-}
-
-export function setAuthToken(token) {
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token)
-  } else {
-    localStorage.removeItem(TOKEN_KEY)
-  }
-}
-
-export function clearAuthToken() {
-  localStorage.removeItem(TOKEN_KEY)
-}
-
 async function request(path, options = {}) {
   const { method = 'GET', body, headers = {}, signal } = options
-  const token = getAuthToken()
   const reqHeaders = { ...headers }
-
-  if (token) {
-    reqHeaders['Authorization'] = `Bearer ${token}`
-  }
 
   let formattedBody = body
   if (body !== undefined && !(body instanceof FormData)) {
@@ -61,6 +34,16 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
+    if (response.status === 401 && !/^\/api\/auth\/(?:(?:cr\/|admin\/)?login|me)/.test(path)) {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('tt:unauthorized'))
+        const currentPath = window.location.pathname
+        if (currentPath !== '/login' && currentPath !== '/admin/login' && currentPath !== '/cr/login') {
+          window.location.assign('/login')
+        }
+      }
+    }
+
     const message = data?.error?.message || `Request failed (${response.status})`
     const error = new Error(message)
     error.status = response.status

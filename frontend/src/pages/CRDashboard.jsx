@@ -12,12 +12,13 @@ import { useToast } from '../components/Toast.jsx'
 export default function CRDashboard() {
   const navigate = useNavigate()
   const toast = useToast()
-  const { user, loading: authLoading, logout } = useAuth()
+  const { user, loading: authLoading } = useAuth()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
   const [selectedSlot, setSelectedSlot] = useState(null)
+  const [prefillSlot, setPrefillSlot] = useState(null)
   const [deleteTargetId, setDeleteTargetId] = useState(null)
   const triggerRef = useRef(null)
 
@@ -26,8 +27,9 @@ export default function CRDashboard() {
   }, [])
 
   useEffect(() => {
+    document.title = 'CR Workspace · GRIET Timetable'
     if (!authLoading && !user) {
-      navigate('/cr/login', { replace: true })
+      navigate('/login', { replace: true })
     }
   }, [authLoading, user, navigate])
 
@@ -54,12 +56,6 @@ export default function CRDashboard() {
 
     return () => controller.abort()
   }, [user, refreshKey])
-
-  const handleSignOut = async () => {
-    await logout()
-    toast.info('Signed out of CR workspace')
-    navigate('/cr/login')
-  }
 
   const confirmDeleteOverride = async () => {
     if (!deleteTargetId) return
@@ -124,9 +120,6 @@ export default function CRDashboard() {
             <Link className="button view-tt-btn" to={`/timetable/${classInfo.id}`}>
               View Public Timetable ↗
             </Link>
-            <button type="button" className="button button--secondary sign-out-btn" onClick={handleSignOut}>
-              Sign out
-            </button>
           </div>
         </header>
 
@@ -137,8 +130,11 @@ export default function CRDashboard() {
             <OverrideForm
               subjects={subjects}
               faculty={faculty}
+              prefillSlot={prefillSlot}
+              onClearPrefill={() => setPrefillSlot(null)}
               onCreated={(created) => {
                 toast.success(`Override scheduled for ${created.date} (${created.startTime} – ${created.endTime})`)
+                setPrefillSlot(null)
                 reloadData()
               }}
             />
@@ -147,7 +143,7 @@ export default function CRDashboard() {
             <div className="today-preview-card">
               <header className="today-preview-header">
                 <div>
-                  <p className="kicker">Live Schedule</p>
+                  <p className="kicker">Tap a session to override</p>
                   <h2 className="section-title">Today’s Class Timetable</h2>
                 </div>
                 <Link to={`/timetable/${classInfo.id}`} className="text-button">
@@ -163,8 +159,8 @@ export default function CRDashboard() {
                 <TimetableGrid
                   slots={todayTimetable}
                   onOpen={(slot) => {
-                    triggerRef.current = document.activeElement
-                    setSelectedSlot(slot)
+                    setPrefillSlot({ ...slot, _selectedAt: Date.now() })
+                    window.scrollTo({ top: 0, behavior: 'smooth' })
                   }}
                   isToday={true}
                 />

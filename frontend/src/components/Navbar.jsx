@@ -61,6 +61,7 @@ export default function Navbar() {
         <div className={`nav-links ${menuOpen ? 'is-open' : ''}`}>
           <NavLink to="/" end>Home</NavLink>
           <NavLink to="/timetables">All Timetables</NavLink>
+          <NavLink to="/search">Find Faculty / Room</NavLink>
           {user ? (
             <>
               {user.role === 'CR' && (
@@ -72,25 +73,24 @@ export default function Navbar() {
               {(user.role === 'ADMIN' || user.role === 'HOD') && (
                 <NavLink to="/admin/dashboard">{user.role === 'HOD' ? 'HOD Console' : 'Admin Console'}</NavLink>
               )}
+              <NavLink to="/change-password">Password</NavLink>
               <button
                 type="button"
-                className="text-button"
+                className="button button--secondary nav-signout-btn"
                 onClick={handleSignOut}
-                style={{ fontWeight: 600 }}
               >
                 Sign out
               </button>
             </>
           ) : (
-            <>
-              <NavLink to="/cr/login">CR Login</NavLink>
-              <NavLink to="/admin/login">Faculty Login</NavLink>
-            </>
+            <NavLink to="/login">Staff sign in</NavLink>
           )}
-          <span className="api-status" data-state={state} role="status">
-            <i className="status-dot" aria-hidden="true" />
-            {label}
-          </span>
+          {state === 'error' && (
+            <span className="api-status" data-state={state} role="status">
+              <i className="status-dot" aria-hidden="true" />
+              {label}
+            </span>
+          )}
         </div>
       </nav>
     </header>

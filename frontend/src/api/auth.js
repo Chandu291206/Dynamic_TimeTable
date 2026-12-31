@@ -1,22 +1,20 @@
-import { apiGet, apiPost, clearAuthToken, setAuthToken } from './client.js'
+import { apiGet, apiPost } from './client.js'
 
 export async function login(username, password) {
   const response = await apiPost('/api/auth/login', { username, password })
-  if (response?.data?.token) {
-    setAuthToken(response.data.token)
-  }
   return response.data
 }
 
 export async function logout() {
-  try {
-    await apiPost('/api/auth/logout')
-  } finally {
-    clearAuthToken()
-  }
+  await apiPost('/api/auth/logout')
 }
 
 export async function getMe() {
   const response = await apiGet('/api/auth/me')
+  return response?.data?.user
+}
+
+export async function changePassword(currentPassword, newPassword) {
+  const response = await apiPost('/api/auth/change-password', { currentPassword, newPassword })
   return response?.data?.user
 }

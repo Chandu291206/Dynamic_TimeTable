@@ -9,6 +9,12 @@ export default function useTimetable(classId, date) {
   const retry = useCallback(() => setRetryKey((value) => value + 1), [])
 
   useEffect(() => {
+    if (!classId) {
+      setData(null)
+      setStatus('ready')
+      return undefined
+    }
+
     const controller = new AbortController()
     setStatus('loading')
     setData(null)

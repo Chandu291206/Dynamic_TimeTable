@@ -7,6 +7,14 @@
  * 3. Daily room variations and lab allocations are parsed for display below academic schedule.
  */
 
+export function formatRoom(room, fallback = 'TBA') {
+  if (room === null || room === undefined) return fallback
+  const trimmed = String(room).trim()
+  if (!trimmed) return fallback
+  if (/^(room|lab)\b/i.test(trimmed)) return trimmed
+  return `Room ${trimmed}`
+}
+
 export function parseTheoryRoomInfo(theory, fallback = 'TBA') {
   if (!theory) {
     return {
@@ -33,7 +41,7 @@ export function parseTheoryRoomInfo(theory, fallback = 'TBA') {
     // keep them unchanged as they are explicitly listed as theory rooms.
     const isExplicitMultiRoom = trimmed.includes('/') || trimmed.includes(',')
 
-    const formatted = trimmed.startsWith('Room') ? trimmed : `Room ${trimmed}`
+    const formatted = formatRoom(trimmed, fallback)
     return {
       defaultRoom: formatted,
       rawRoom: trimmed,
@@ -68,16 +76,16 @@ export function parseTheoryRoomInfo(theory, fallback = 'TBA') {
 
     // Default theory room is the primary/most frequent theory room (e.g., 2203 used on 5 days)
     const primaryRoom = sortedRooms[0][0]
-    const formattedDefault = primaryRoom.startsWith('Room') ? primaryRoom : `Room ${primaryRoom}`
+    const formattedDefault = formatRoom(primaryRoom, fallback)
 
     // Day variations: days where the room differs from the primary theory room
     const dayVariations = entries
-      .filter(([_, rm]) => String(rm).trim() !== primaryRoom && Boolean(rm))
+      .filter(([, rm]) => String(rm).trim() !== primaryRoom && Boolean(rm))
       .map(([day, rm]) => {
         const val = String(rm).trim()
         return {
           day,
-          room: val.startsWith('Room') ? val : `Room ${val}`,
+          room: formatRoom(val, fallback),
           rawRoom: val,
         }
       })
@@ -92,7 +100,7 @@ export function parseTheoryRoomInfo(theory, fallback = 'TBA') {
 
   const str = String(theory).trim()
   return {
-    defaultRoom: str.startsWith('Room') ? str : `Room ${str}`,
+    defaultRoom: formatRoom(str, fallback),
     rawRoom: str,
     dayVariations: [],
     isExplicitMultiRoom: false,

@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { getFacultyDashboard, scrapeMyFacultyProfile } from '../api/faculty.js'
+import { apiUrl } from '../api/client.js'
 import FacultyAvatar from '../components/FacultyAvatar.jsx'
 import { useToast } from '../components/Toast.jsx'
 import useAuth from '../hooks/useAuth.js'
+import { istDayIndex } from '../utils/dates.js'
+import { formatRoom } from '../utils/roomUtils.js'
 
 const DAYS = [
   { day: 0, name: 'Monday', short: 'Mon' },
@@ -16,7 +19,7 @@ const DAYS = [
 
 export default function FacultyDashboard() {
   const navigate = useNavigate()
-  const { user, loading: authLoading, logout } = useAuth()
+  const { user, loading: authLoading } = useAuth()
   const { showToast } = useToast()
 
   const [data, setData] = useState(null)
@@ -39,9 +42,10 @@ export default function FacultyDashboard() {
   }, [])
 
   useEffect(() => {
+    document.title = 'Faculty Dashboard · GRIET Timetable'
     if (!authLoading) {
       if (!user) {
-        navigate('/admin/login', { replace: true })
+        navigate('/login', { replace: true })
       } else if (user.role === 'ADMIN' || user.role === 'HOD') {
         navigate('/admin/dashboard', { replace: true })
       } else if (user.role === 'CR') {
@@ -60,15 +64,10 @@ export default function FacultyDashboard() {
       setData((prev) => (prev ? { ...prev, faculty: res.data?.faculty || prev.faculty } : prev))
       showToast('Your official faculty profile and photo have been refreshed.', 'success')
     } catch (err) {
-      setError(err.message || 'Failed to scrape your profile from GRIET website.')
+      setError(err.message || 'Failed to refresh your profile from GRIET website.')
     } finally {
       setScraping(false)
     }
-  }
-
-  const handleSignOut = async () => {
-    await logout()
-    navigate('/admin/login')
   }
 
   const periods = useMemo(() => {
@@ -101,10 +100,7 @@ export default function FacultyDashboard() {
     return map
   }, [data, periods])
 
-  const todayDayIndex = useMemo(() => {
-    const jsDay = new Date().getDay() // 0 = Sun, 1 = Mon ... 6 = Sat
-    return jsDay === 0 ? -1 : jsDay - 1
-  }, [])
+  const todayDayIndex = useMemo(() => istDayIndex(), [])
 
   if (authLoading || loading) {
     return (
@@ -144,14 +140,18 @@ export default function FacultyDashboard() {
               onClick={handleScrapeProfile}
               disabled={scraping}
             >
-              {scraping ? 'Scraping Profile…' : '🌐 Scrape My Profile'}
+              {scraping ? 'Refreshing Profile…' : 'Refresh profile'}
             </button>
+            <a
+              href={apiUrl('/api/faculty/calendar.ics')}
+              className="button button--secondary"
+              download="faculty-timetable.ics"
+            >
+              Export .ics
+            </a>
             <Link className="button button--secondary" to="/timetables">
               All Timetables ↗
             </Link>
-            <button type="button" className="button sign-out-btn" onClick={handleSignOut}>
-              Sign out
-            </button>
           </div>
         </header>
 
@@ -256,60 +256,88 @@ export default function FacultyDashboard() {
                             {isToday && <span className="today-badge">Today</span>}
                           </div>
                         </th>
-                        {periods.map((p, pIdx) => {
-                          const cellSlots = slotLookup.get(`${d.day}|${p.startTime}`) || []
-                          if (cellSlots.length === 0) {
-                            return (
-                              <td key={`${d.day}-${p.startTime}-${pIdx}`} className="matrix-td-cell matrix-td-empty">
-                                <span className="matrix-empty-dash">—</span>
-                              </td>
+                        {(() => {
+                          const cells = []
+                          let skipUntil = -1
+                          for (let pIdx = 0; pIdx < periods.length; pIdx++) {
+                            if (pIdx < skipUntil) continue
+                            const p = periods[pIdx]
+                            const cellSlots = slotLookup.get(`${d.day}|${p.startTime}`) || []
+                            if (cellSlots.length === 0) {
+                              cells.push(
+                                <td key={`${d.day}-${p.startTime}-${pIdx}`} className="matrix-td-cell matrix-td-empty">
+                                  <span className="matrix-empty-dash">—</span>
+                                </td>,
+                              )
+                              continue
+                            }
+
+                            let span = 1
+                            if (cellSlots.length === 1) {
+                              const single = cellSlots[0]
+                              while (pIdx + span < periods.length) {
+                                const nextP = periods[pIdx + span]
+                                if (nextP.isBreak) break
+                                if (single.startTime <= nextP.startTime && single.endTime >= nextP.endTime) {
+                                  span += 1
+                                } else {
+                                  break
+                                }
+                              }
+                              if (span > 1) {
+                                skipUntil = pIdx + span
+                              }
+                            }
+
+                            cells.push(
+                              <td
+                                key={`${d.day}-${p.startTime}-${pIdx}`}
+                                colSpan={span > 1 ? span : undefined}
+                                className="matrix-td-cell matrix-td-session"
+                              >
+                                {cellSlots.map((s) => (
+                                  <Link
+                                    key={s.id}
+                                    to={s.class ? `/timetable/${s.class.id}` : '#'}
+                                    className="matrix-slot-btn"
+                                    style={{
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      justifyContent: 'center',
+                                      gap: '0.28rem',
+                                      padding: '0.55rem 0.65rem',
+                                      textDecoration: 'none',
+                                      color: 'inherit',
+                                      borderBottom: cellSlots.length > 1 ? '1px dashed #e2d8c7' : 'none',
+                                    }}
+                                    title={`${s.subject?.name || s.subject?.code || 'Class'} · ${s.class?.label || ''} · ${formatRoom(s.room, 'TBA')}`}
+                                  >
+                                    <div className="matrix-slot-subject-wrap">
+                                      <span className="matrix-slot-subject">
+                                        {s.subject?.code || s.subject?.name || 'Class'}
+                                      </span>
+                                      {s.batch !== 'All' && (
+                                        <span className="elective-tag-badge" title={s.batch}>
+                                          {s.batch}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span
+                                      className="matrix-slot-faculty-name"
+                                      style={{ fontWeight: 600, color: '#2b241d' }}
+                                    >
+                                      {s.class?.label || 'Unassigned Class'}
+                                    </span>
+                                    <span style={{ fontSize: '0.73rem', color: '#7a7064' }}>
+                                      {formatRoom(s.room, 'TBA')}
+                                    </span>
+                                  </Link>
+                                ))}
+                              </td>,
                             )
                           }
-                          return (
-                            <td key={`${d.day}-${p.startTime}-${pIdx}`} className="matrix-td-cell matrix-td-session">
-                              {cellSlots.map((s) => (
-                                <Link
-                                  key={s.id}
-                                  to={s.class ? `/timetable/${s.class.id}` : '#'}
-                                  className="matrix-slot-btn"
-                                  style={{
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    justifyContent: 'center',
-                                    gap: '0.28rem',
-                                    padding: '0.55rem 0.65rem',
-                                    textDecoration: 'none',
-                                    color: 'inherit',
-                                    borderBottom: cellSlots.length > 1 ? '1px dashed #e2d8c7' : 'none',
-                                  }}
-                                  title={`${s.subject?.name || s.subject?.code || 'Class'} · ${s.class?.label || ''} · Room ${s.room || 'TBA'}`}
-                                >
-                                  <div className="matrix-slot-subject-wrap">
-                                    <span className="matrix-slot-subject">
-                                      {s.subject?.code || s.subject?.name || 'Class'}
-                                    </span>
-                                    {s.batch !== 'All' && (
-                                      <span className="elective-tag-badge" title={s.batch}>
-                                        {s.batch}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <span
-                                    className="matrix-slot-faculty-name"
-                                    style={{ fontWeight: 600, color: '#2b241d' }}
-                                  >
-                                    {s.class
-                                      ? `Y${s.class.year} · ${s.class.branch} · Sec ${s.class.section}`
-                                      : 'Unassigned Class'}
-                                  </span>
-                                  <span style={{ fontSize: '0.73rem', color: '#7a7064' }}>
-                                    {s.room ? `Room ${s.room}` : 'Room TBA'}
-                                  </span>
-                                </Link>
-                              ))}
-                            </td>
-                          )
-                        })}
+                          return cells
+                        })()}
                       </tr>
                     )
                   })}

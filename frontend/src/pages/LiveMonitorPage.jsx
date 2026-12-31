@@ -3,37 +3,29 @@ import { Link, useNavigate } from 'react-router-dom'
 import { getAdminLiveMonitor, getAdminMasterMatrix } from '../api/admin.js'
 import useAuth from '../hooks/useAuth.js'
 import FacultyAvatar from '../components/FacultyAvatar.jsx'
+import MonitorControlStrip from '../components/monitor/MonitorControlStrip.jsx'
+import { todayIst } from '../utils/dates.js'
+
+function mondayThisWeek() {
+  const date = new Date(`${todayIst()}T12:00:00Z`)
+  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7))
+  return date.toISOString().slice(0, 10)
+}
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-
-const QUICK_PERIODS = [
-  { label: 'P1 (09:00)', time: '09:20' },
-  { label: 'P2 (09:50)', time: '10:15' },
-  { label: 'P3 (10:40)', time: '11:00' },
-  { label: 'Lunch (11:30)', time: '11:45' },
-  { label: 'P4 (12:10)', time: '12:30' },
-  { label: 'P5 (01:00)', time: '01:25' },
-  { label: 'P6 (01:50)', time: '02:15' },
-  { label: 'P7 (02:40)', time: '03:00' },
-]
 
 function getLocalTimeString() {
   const now = new Date()
   return now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
-function getLocalDateString() {
-  const now = new Date()
-  return now.toISOString().slice(0, 10)
-}
-
 export default function LiveMonitorPage() {
   const navigate = useNavigate()
-  const { user, loading: authLoading, logout } = useAuth()
+  const { user, loading: authLoading } = useAuth()
 
   // Observation time state
   const [isLiveMode, setIsLiveMode] = useState(true)
-  const [selectedDate, setSelectedDate] = useState(getLocalDateString())
+  const [selectedDate, setSelectedDate] = useState(() => todayIst())
   const [selectedTime, setSelectedTime] = useState(getLocalTimeString())
   const [wallClock, setWallClock] = useState(new Date())
 
@@ -54,7 +46,7 @@ export default function LiveMonitorPage() {
   // Auth gate
   useEffect(() => {
     if (!authLoading && (!user || (user.role !== 'ADMIN' && user.role !== 'HOD'))) {
-      navigate('/admin/login', { replace: true })
+      navigate('/login', { replace: true })
     }
   }, [authLoading, user, navigate])
 
@@ -65,7 +57,7 @@ export default function LiveMonitorPage() {
       setWallClock(now)
       if (isLiveMode) {
         setSelectedTime(now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }))
-        setSelectedDate(now.toISOString().slice(0, 10))
+        setSelectedDate(todayIst(now))
       }
     }, 1000)
     return () => clearInterval(timer)
@@ -130,7 +122,7 @@ export default function LiveMonitorPage() {
   const handleResetToNow = () => {
     const now = new Date()
     setIsLiveMode(true)
-    setSelectedDate(now.toISOString().slice(0, 10))
+    setSelectedDate(todayIst(now))
     setSelectedTime(now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }))
   }
 
@@ -180,11 +172,6 @@ export default function LiveMonitorPage() {
     return map
   }, [filteredLiveSessions])
 
-  const handleSignOut = async () => {
-    await logout()
-    navigate('/admin/login')
-  }
-
   if (authLoading || (!user && !authLoading)) {
     return (
       <section className="admin-dashboard-page" aria-busy="true">
@@ -221,96 +208,22 @@ export default function LiveMonitorPage() {
             <Link className="button button--secondary" to="/admin/designer">
               Interactive Designer &rarr;
             </Link>
-            <button type="button" className="button sign-out-btn" onClick={handleSignOut}>
-              Sign out
-            </button>
           </div>
         </header>
 
         {/* Real-time Clock & Simulation Time Control Bar */}
-        <div className="monitor-control-strip">
-          <div className="monitor-clock-card">
-            <div className="monitor-clock-header">
-              <span className={`status-badge-live ${isLiveMode ? 'status-badge-live--active' : 'status-badge-live--sim'}`}>
-                {isLiveMode ? '● REAL-TIME STREAM' : '⏱ SIMULATED OBSERVATION'}
-              </span>
-              <button
-                type="button"
-                className={`button button--mini ${isLiveMode ? 'button--disabled' : 'button--primary'}`}
-                onClick={handleResetToNow}
-                title="Reset to current real-time clock"
-                disabled={isLiveMode}
-              >
-                Jump to Live Now
-              </button>
-            </div>
-            <div className="monitor-clock-display">
-              <span className="clock-digits">
-                {isLiveMode ? wallClock.toLocaleTimeString('en-GB') : `${selectedTime}:00`}
-              </span>
-              <span className="clock-sublabel">
-                {isLiveMode
-                  ? wallClock.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })
-                  : `${selectedDate} (${liveData?.dayName || 'Day'})`}
-              </span>
-            </div>
-          </div>
-
-          {/* Time & Date Scrub Controls */}
-          <div className="monitor-scrub-controls">
-            <div className="scrub-row">
-              <div className="scrub-field">
-                <label htmlFor="monitor-date-input">Observe Date:</label>
-                <input
-                  id="monitor-date-input"
-                  type="date"
-                  className="input-field"
-                  value={selectedDate}
-                  onChange={(e) => handleSetTime(null, e.target.value)}
-                />
-              </div>
-
-              <div className="scrub-field">
-                <label htmlFor="monitor-time-input">Observe Time (HH:MM):</label>
-                <input
-                  id="monitor-time-input"
-                  type="time"
-                  className="input-field"
-                  value={selectedTime}
-                  onChange={(e) => handleSetTime(e.target.value, null)}
-                />
-              </div>
-
-              <div className="scrub-field" style={{ alignSelf: 'flex-end' }}>
-                <label className="checkbox-label" title="Automatically poll server every 25 seconds">
-                  <input
-                    type="checkbox"
-                    checked={autoRefresh}
-                    onChange={(e) => setAutoRefresh(e.target.checked)}
-                  />
-                  Auto-refresh (25s)
-                </label>
-              </div>
-            </div>
-
-            {/* Quick Period Buttons */}
-            <div className="quick-periods-row">
-              <span className="quick-periods-label">Jump to Period:</span>
-              <div className="quick-period-pills">
-                {QUICK_PERIODS.map((qp) => (
-                  <button
-                    key={qp.time}
-                    type="button"
-                    className={`quick-period-btn ${selectedTime === qp.time ? 'active' : ''}`}
-                    onClick={() => handleSetTime(qp.time, null)}
-                  >
-                    {qp.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
+        <MonitorControlStrip
+          isLiveMode={isLiveMode}
+          wallClock={wallClock}
+          selectedDate={selectedDate}
+          selectedTime={selectedTime}
+          dayName={liveData?.dayName}
+          autoRefresh={autoRefresh}
+          periods={liveData?.periods || []}
+          onResetToNow={handleResetToNow}
+          onSetTime={handleSetTime}
+          onToggleAutoRefresh={setAutoRefresh}
+        />
 
         {/* Executive Summary Counters */}
         {liveData?.summary && (
@@ -442,14 +355,14 @@ export default function LiveMonitorPage() {
                   <button
                     type="button"
                     className="button button--secondary"
-                    onClick={() => handleSetTime('10:15', '2026-10-05')}
+                    onClick={() => handleSetTime('10:15', mondayThisWeek())}
                   >
                     Simulate Monday 10:15 AM
                   </button>
                   <button
                     type="button"
                     className="button button--secondary"
-                    onClick={() => handleSetTime('14:15', '2026-10-05')}
+                    onClick={() => handleSetTime('14:15', mondayThisWeek())}
                   >
                     Simulate Monday 02:15 PM
                   </button>

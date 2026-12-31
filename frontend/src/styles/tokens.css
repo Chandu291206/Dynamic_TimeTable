@@ -1,0 +1,32 @@
+:root {
+  /* Palette (10 core tokens) */
+  --paper: #f4efe4;
+  --paper-light: #ffffff;
+  --ink: #17253f;
+  --ink-muted: #5a6375;
+  --saffron: #d97706;
+  --saffron-soft: #fef3c7;
+  --line: #d6cbb8;
+  --success: #15803d;
+  --danger: #b91c1c;
+  --accent-blue: #2563eb;
+
+  /* Type scale (6 sizes, minimum 12px) */
+  --text-xs: 0.75rem;   /* 12px */
+  --text-sm: 0.875rem;  /* 14px */
+  --text-base: 1rem;    /* 16px */
+  --text-lg: 1.125rem;  /* 18px */
+  --text-xl: 1.5rem;    /* 24px */
+  --text-2xl: 2rem;     /* 32px */
+
+  /* 4px spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Touch target minimum */
+  --touch-target: 44px;
+}

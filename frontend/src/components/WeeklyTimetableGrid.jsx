@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import FacultyAvatar from './FacultyAvatar.jsx'
-import { parseTheoryRoomInfo } from '../utils/roomUtils.js'
+import { formatRoom, parseTheoryRoomInfo } from '../utils/roomUtils.js'
+import { facultyNames, slotFaculty } from '../utils/faculty.js'
 
 function formatDateShort(dateStr) {
   if (!dateStr) return ''
@@ -27,9 +29,12 @@ function formatDayFull(dateStr, dayName) {
 }
 
 function formatEffectiveDate(startStr) {
-  if (!startStr) return 'Current Semester'
+  if (!startStr) return 'Not set'
+  const ddmmyyyy = String(startStr).trim().match(/^(\d{2})-(\d{2})-(\d{4})$/)
+  const isoStr = ddmmyyyy ? `${ddmmyyyy[3]}-${ddmmyyyy[2]}-${ddmmyyyy[1]}` : startStr
   try {
-    const d = new Date(`${startStr}T12:00:00`)
+    const d = new Date(`${isoStr}T12:00:00`)
+    if (Number.isNaN(d.getTime())) return startStr
     return new Intl.DateTimeFormat('en-IN', {
       day: 'numeric',
       month: 'short',
@@ -38,6 +43,18 @@ function formatEffectiveDate(startStr) {
   } catch {
     return startStr
   }
+}
+
+// Imported dates are DD-MM-YYYY
+function formatAlmanacDate(value) {
+  const m = String(value || '').match(/^(\d{2})-(\d{2})-(\d{4})$/)
+  return m ? formatEffectiveDate(`${m[3]}-${m[2]}-${m[1]}`) : value
+}
+
+function formatAlmanacTimeline({ date, start_date, end_date, deadline, duration }) {
+  if (deadline) return `On or before ${formatAlmanacDate(deadline)}`
+  const range = [start_date || date, end_date].filter(Boolean).map(formatAlmanacDate).join(' – ')
+  return [range, duration && `(${duration})`].filter(Boolean).join(' ') || '—'
 }
 
 export default function WeeklyTimetableGrid({
@@ -49,9 +66,10 @@ export default function WeeklyTimetableGrid({
   const periods = weeklyData?.periods || []
   const days = weeklyData?.days || []
   const courses = weeklyData?.courses || []
-  const weekStart = weeklyData?.weekStart
+  const effectiveFrom = classInfo?.effective_from || weeklyData?.effective_from
+  const academicYear = classInfo?.academic_year || weeklyData?.academic_year
   const classroom = weeklyData?.classroom || classInfo?.classroom
-  const theoryInfo = parseTheoryRoomInfo(classroom?.theory, 'Room 1302')
+  const theoryInfo = parseTheoryRoomInfo(classroom?.theory, 'Not set')
   const labs = classroom?.labs || {}
   const labEntries = Object.entries(labs).filter(([, r]) => Boolean(r))
 
@@ -100,15 +118,14 @@ export default function WeeklyTimetableGrid({
     return false
   }
 
-  // Default almanac entries matching GRIET academic calendar
-  const almanacEntries = [
-    { event: 'Commencement of Semester Classwork', timeline: 'July 2026' },
-    { event: 'I Spell of Instructions', timeline: '8 Weeks' },
-    { event: 'I Mid-term Examinations', timeline: '3 Days' },
-    { event: 'II Spell of Instructions (incl. Vacation)', timeline: '9 Weeks' },
-    { event: 'II Mid-term Examinations', timeline: '3 Days' },
-    { event: 'Preparation Holidays & Semester End Exams', timeline: '3 Weeks' },
-  ]
+  const almanacEntries = (weeklyData?.academic_calendar || []).map((entry) => ({
+    event: entry.event,
+    timeline: formatAlmanacTimeline(entry),
+  }))
+
+  const todayDayIdx = days.findIndex((d) => d.date === todayIso)
+  const [selectedMobileDay, setSelectedMobileDay] = useState(() => (todayDayIdx >= 0 ? todayDayIdx : 0))
+  const activeMobileDay = days[selectedMobileDay] || days[0]
 
   return (
     <div className="weekly-institutional-container">
@@ -116,7 +133,7 @@ export default function WeeklyTimetableGrid({
       <div className="weekly-banner-header">
         <div className="weekly-banner-item weekly-banner-ay">
           <span className="banner-kicker">Academic Year</span>
-          <span className="banner-value">AY : 2026 - 27</span>
+          <span className="banner-value">{academicYear ? `AY : ${academicYear}` : 'Not set'}</span>
         </div>
         <div className="weekly-banner-item weekly-banner-class">
           <span className="banner-title">
@@ -125,7 +142,7 @@ export default function WeeklyTimetableGrid({
         </div>
         <div className="weekly-banner-item weekly-banner-wef">
           <span className="banner-kicker">w.e.f.</span>
-          <span className="banner-value">{formatEffectiveDate(weekStart)}</span>
+          <span className="banner-value">{formatEffectiveDate(effectiveFrom)}</span>
         </div>
         <div className="weekly-banner-item weekly-banner-room">
           <span className="banner-kicker">Theory Hall</span>
@@ -139,7 +156,77 @@ export default function WeeklyTimetableGrid({
             </span>
           )}
         </div>
+        <div className="weekly-banner-item no-print" style={{ justifyContent: 'center' }}>
+          <button
+            type="button"
+            className="button button--secondary"
+            style={{ padding: '0.35rem 0.7rem', fontSize: '0.8rem' }}
+            onClick={() => window.print()}
+          >
+            Print / PDF
+          </button>
+        </div>
       </div>
+
+      {/* Mobile Week View (< 600px): Day tabs + vertical session cards */}
+      {days.length > 0 && (
+        <div className="weekly-mobile-view">
+          <div className="weekly-mobile-day-tabs" role="tablist" aria-label="Select weekday">
+            {days.map((dayObj, idx) => {
+              const isToday = dayObj.date === todayIso
+              const isSelected = idx === selectedMobileDay
+              return (
+                <button
+                  key={`${dayObj.day}-${dayObj.date}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  className={`weekly-mobile-day-tab ${isSelected ? 'is-active' : ''} ${isToday ? 'is-today' : ''}`}
+                  onClick={() => setSelectedMobileDay(idx)}
+                >
+                  <span>{dayObj.dayName.slice(0, 3)}</span>
+                  {isToday && <span className="mobile-tab-dot" aria-label="Today" />}
+                </button>
+              )
+            })}
+          </div>
+
+          {activeMobileDay && (
+            <div className="weekly-mobile-day-list" role="tabpanel">
+              <div className="weekly-mobile-day-heading">
+                <strong>{formatDayFull(activeMobileDay.date, activeMobileDay.dayName)}</strong>
+                {activeMobileDay.date === todayIso && <span className="today-badge">Today</span>}
+              </div>
+              {(!activeMobileDay.slots || activeMobileDay.slots.length === 0) ? (
+                <p className="weekly-mobile-empty">No sessions scheduled for {activeMobileDay.dayName}.</p>
+              ) : (
+                activeMobileDay.slots.map((slot, sIdx) => {
+                  const isLunch = Boolean(slot.isBreak || slot.subject?.isBreak || slot.subject?.code === 'LUNCH')
+                  const subjectCode = isLunch ? 'LUNCH BREAK' : (slot.subject?.code || slot.subject?.name || '---')
+                  const teachers = isLunch ? '' : facultyNames(slot)
+                  const roomText = isLunch ? '' : formatRoom(slot.room, 'TBA')
+                  return (
+                    <button
+                      key={`${slot.id || sIdx}-${slot.startTime}`}
+                      type="button"
+                      className={`weekly-mobile-slot-card ${isLunch ? 'is-lunch' : ''}`}
+                      onClick={() => (!isLunch && onOpen ? onOpen(slot, activeMobileDay.dayName) : undefined)}
+                      disabled={isLunch}
+                    >
+                      <div className="weekly-mobile-slot-top">
+                        <span className="cell-time-tag">{slot.startTime} – {slot.endTime}</span>
+                        {!isLunch && <span className="cell-room-tag">{roomText}</span>}
+                      </div>
+                      <div className="weekly-mobile-slot-subject">{subjectCode}</div>
+                      {teachers && <div className="weekly-mobile-slot-faculty">{teachers}</div>}
+                    </button>
+                  )
+                })
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Structured Day-by-Day Matrix (Days as Rows, Periods as Columns) */}
       <div className="weekly-matrix-scroll-wrap">
@@ -190,63 +277,82 @@ export default function WeeklyTimetableGrid({
                   </th>
 
                   {/* Period Cells */}
-                  {effectivePeriods.map((period, pIdx) => {
-                    const isLunchCol = isLunchPeriod(period)
+                  {(() => {
+                    const cells = []
+                    let skipUntil = -1
+                    for (let pIdx = 0; pIdx < effectivePeriods.length; pIdx++) {
+                      if (pIdx < skipUntil) continue
+                      const period = effectivePeriods[pIdx]
+                      const isLunchCol = isLunchPeriod(period)
 
-                    if (isLunchCol) {
-                      return (
-                        <td
-                          key={`lunch-${pIdx}`}
-                          className="matrix-td-cell matrix-td-lunch"
-                        >
-                          <span className="matrix-lunch-label">LUNCH</span>
-                        </td>
+                      if (isLunchCol) {
+                        cells.push(
+                          <td
+                            key={`lunch-${pIdx}`}
+                            className="matrix-td-cell matrix-td-lunch"
+                          >
+                            <span className="matrix-lunch-label">LUNCH</span>
+                          </td>,
+                        )
+                        continue
+                      }
+
+                      const slot = dayObj.slots?.find(
+                        (s) =>
+                          !s.subject?.isBreak &&
+                          s.subject?.code !== 'LUNCH' &&
+                          s.subject?.name?.trim().toUpperCase() !== 'LUNCH' &&
+                          (s.startTime === period.startTime ||
+                            (s.startTime <= period.startTime && s.endTime >= period.endTime)),
                       )
-                    }
 
-                    // Match non-lunch slot that corresponds to this period
-                    const slot = dayObj.slots?.find(
-                      (s) =>
-                        !s.subject?.isBreak &&
-                        s.subject?.code !== 'LUNCH' &&
-                        s.subject?.name?.trim().toUpperCase() !== 'LUNCH' &&
-                        (s.startTime === period.startTime ||
-                          (s.startTime <= period.startTime && s.endTime >= period.endTime))
-                    )
+                      if (!slot) {
+                        cells.push(
+                          <td
+                            key={`empty-${pIdx}`}
+                            className="matrix-td-cell matrix-td-empty"
+                          >
+                            <span className="matrix-empty-dash">—</span>
+                          </td>,
+                        )
+                        continue
+                      }
 
-                    if (!slot) {
-                      return (
+                      let span = 1
+                      while (pIdx + span < effectivePeriods.length) {
+                        const nextP = effectivePeriods[pIdx + span]
+                        if (isLunchPeriod(nextP)) break
+                        if (slot.startTime <= nextP.startTime && slot.endTime >= nextP.endTime) {
+                          span += 1
+                        } else {
+                          break
+                        }
+                      }
+                      if (span > 1) {
+                        skipUntil = pIdx + span
+                      }
+
+                      const subjectShortform = slot.subject?.code || slot.subject?.name || '---'
+                      const subjectFullName = slot.subject?.name || slot.subject?.code || ''
+                      const facultyName = facultyNames(slot, '')
+                      const teachers = slotFaculty(slot)
+                      const roomLabel = formatRoom(slot.room, 'TBA')
+
+                      cells.push(
                         <td
-                          key={`empty-${pIdx}`}
-                          className="matrix-td-cell matrix-td-empty"
+                          key={`${slot.id}-${pIdx}`}
+                          colSpan={span > 1 ? span : undefined}
+                          className={`matrix-td-cell matrix-td-session ${
+                            slot.isOverride ? 'matrix-td-override' : ''
+                          }`}
                         >
-                          <span className="matrix-empty-dash">—</span>
-                        </td>
-                      )
-                    }
-
-                    const subjectShortform = slot.subject?.code || slot.subject?.name || '---'
-                    const subjectFullName = slot.subject?.name || slot.subject?.code || ''
-                    const facultyName = slot.faculty?.name || ''
-
-                    return (
-                      <td
-                        key={`${slot.id}-${pIdx}`}
-                        className={`matrix-td-cell matrix-td-session ${
-                          slot.isOverride ? 'matrix-td-override' : ''
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          className="matrix-slot-btn"
-                          onClick={() => onOpen(slot, fullDayLabel)}
-                          title={`${subjectFullName} (${subjectShortform}) · ${slot.startTime} - ${slot.endTime} · ${facultyName || 'TBA'} · Click for faculty details`}
-                          aria-label={`${subjectFullName}, ${slot.startTime} to ${slot.endTime}, faculty ${facultyName || 'TBA'}`}
-                        >
-                          <div className="matrix-slot-cell-row">
-                            <div className="matrix-slot-avatar-wrap">
-                              <FacultyAvatar faculty={slot.faculty} size="cell" />
-                            </div>
+                          <button
+                            type="button"
+                            className="matrix-slot-btn"
+                            onClick={() => onOpen(slot, fullDayLabel)}
+                            title={`${subjectFullName} (${subjectShortform}) · ${slot.startTime} - ${slot.endTime} · ${roomLabel} · ${facultyName || 'TBA'} · Click for faculty details`}
+                            aria-label={`${subjectFullName}, ${slot.startTime} to ${slot.endTime}, ${roomLabel}, faculty ${facultyName || 'TBA'}`}
+                          >
                             <div className="matrix-slot-beside">
                               <div className="matrix-slot-subject-wrap">
                                 <span className="matrix-slot-subject" title={subjectFullName}>{subjectShortform}</span>
@@ -256,20 +362,24 @@ export default function WeeklyTimetableGrid({
                                   </span>
                                 )}
                               </div>
-                              <span className="matrix-slot-faculty-name" title={facultyName || 'TBA'}>
-                                {facultyName || 'TBA'}
-                              </span>
+                              {(teachers.length ? teachers : [null]).map((f, i) => (
+                                <span key={i} className="matrix-slot-faculty-name" title={f?.name || 'TBA'}>
+                                  {f?.name || 'TBA'}
+                                </span>
+                              ))}
+                              <span className="matrix-slot-room">{roomLabel}</span>
                               {slot.isOverride && (
                                 <span className="override-badge matrix-override-badge">
                                   Override
                                 </span>
                               )}
                             </div>
-                          </div>
-                        </button>
-                      </td>
-                    )
-                  })}
+                          </button>
+                        </td>,
+                      )
+                    }
+                    return cells
+                  })()}
                 </tr>
               )
             })}
@@ -310,6 +420,7 @@ export default function WeeklyTimetableGrid({
                   courses.map((course) => {
                     const fullName = course.course_name || course.name || course.shortform || '---'
                     const shortform = course.shortform || course.code || ''
+                    const teachers = slotFaculty(course)
                     return (
                       <tr key={course.id || course.name}>
                         <td className="directory-course-name">
@@ -328,35 +439,41 @@ export default function WeeklyTimetableGrid({
                           </div>
                         </td>
                         <td className="directory-faculty-name">
-                          {course.faculty ? (
-                            <div className="directory-faculty-cell">
-                              <FacultyAvatar faculty={course.faculty} size="small" />
-                              {course.faculty.profileSourceUrl ? (
-                                <a
-                                  href={course.faculty.profileSourceUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="faculty-link-inline"
-                                  title={`View ${course.faculty.name}'s official GRIET profile`}
-                                >
-                                  {course.faculty.name} ↗
-                                </a>
-                              ) : (
-                                <span>{course.faculty.name}</span>
-                              )}
-                            </div>
+                          {teachers.length ? (
+                            teachers.map((f, i) => (
+                              <div key={i} className="directory-faculty-cell">
+                                <FacultyAvatar faculty={f} size="small" />
+                                {f.profileSourceUrl ? (
+                                  <a
+                                    href={f.profileSourceUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="faculty-link-inline"
+                                    title={`View ${f.name}'s official GRIET profile`}
+                                  >
+                                    {f.name} ↗
+                                  </a>
+                                ) : (
+                                  <span>{f.name}</span>
+                                )}
+                              </div>
+                            ))
                           ) : (
                             <span className="directory-muted">To be announced</span>
                           )}
                         </td>
                         <td className="directory-meta">
-                          {course.faculty?.staffId ? (
-                            <span className="directory-staff-id">
-                              ID: {course.faculty.staffId}
-                            </span>
-                          ) : (
-                            course.faculty?.designation || '—'
-                          )}
+                          {teachers.length
+                            ? teachers.map((f, i) => (
+                                <div key={i}>
+                                  {f.staffId ? (
+                                    <span className="directory-staff-id">ID: {f.staffId}</span>
+                                  ) : (
+                                    f.designation || '—'
+                                  )}
+                                </div>
+                              ))
+                            : '—'}
                         </td>
                       </tr>
                     )
@@ -463,6 +580,13 @@ export default function WeeklyTimetableGrid({
                   </tr>
                 </thead>
                 <tbody>
+                  {almanacEntries.length === 0 && (
+                    <tr>
+                      <td colSpan="2" className="directory-empty">
+                        No almanac dates were provided for this class.
+                      </td>
+                    </tr>
+                  )}
                   {almanacEntries.map((entry, idx) => (
                     <tr key={idx}>
                       <td className="almanac-event">

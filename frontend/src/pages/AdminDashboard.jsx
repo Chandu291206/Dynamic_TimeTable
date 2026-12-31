@@ -21,25 +21,21 @@ const TABS = [
 
 export default function AdminDashboard() {
   const navigate = useNavigate()
-  const { user, loading: authLoading, logout } = useAuth()
+  const { user, loading: authLoading } = useAuth()
   const [activeTab, setActiveTab] = useState('faculty')
 
   useEffect(() => {
+    document.title = 'Admin Console · GRIET Timetable'
     if (!authLoading && (!user || (user.role !== 'ADMIN' && user.role !== 'HOD'))) {
       if (user?.role === 'FACULTY') {
         navigate('/faculty/dashboard', { replace: true })
       } else if (user?.role === 'CR') {
         navigate('/cr/dashboard', { replace: true })
       } else {
-        navigate('/admin/login', { replace: true })
+        navigate('/login', { replace: true })
       }
     }
   }, [authLoading, user, navigate])
-
-  const handleSignOut = async () => {
-    await logout()
-    navigate('/admin/login')
-  }
 
   if (authLoading || (!user && !authLoading)) {
     return (
@@ -77,9 +73,6 @@ export default function AdminDashboard() {
             <Link className="button button--secondary" to="/">
               Public Timetables ↗
             </Link>
-            <button type="button" className="button sign-out-btn" onClick={handleSignOut}>
-              Sign out
-            </button>
           </div>
         </header>
 

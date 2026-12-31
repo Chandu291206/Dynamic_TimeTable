@@ -1,3 +1,4 @@
+import { facultyNames } from '../utils/faculty.js'
 import { useEffect, useState } from 'react'
 import {
   createSlot,
@@ -403,7 +404,7 @@ export default function SlotManagement() {
                     <span className="slot-subject-badge">{slot.subject?.name || '---'}</span>
                   </td>
                   <td>
-                    {slot.faculty?.name || <span className="muted-text">TBA</span>}
+                    {facultyNames(slot, '') || <span className="muted-text">TBA</span>}
                   </td>
                   <td className="text-right table-actions">
                     <button
