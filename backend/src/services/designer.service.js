@@ -68,4 +68,44 @@ function serializeDraft(draft) {
   };
 }
 
-module.exports = { serializeSlot, serializeDraft };
+function resolveDesignerPeriods(classRoom, dbPeriods = []) {
+  const wh = classRoom?.metadata?.working_hours;
+  if (!wh || !Array.isArray(wh.periods) || wh.periods.length === 0) {
+    return dbPeriods;
+  }
+
+  const list = [];
+  for (const p of wh.periods) {
+    const [startTime, endTime] = String(p.time || '').split('-').map((s) => s.trim());
+    if (!startTime || !endTime) continue;
+    list.push({
+      id: `meta-p-${p.period}`,
+      periodNumber: p.period,
+      name: `Period ${p.period}`,
+      startTime,
+      endTime,
+      isBreak: false,
+      order: Number(p.period) || list.length + 1,
+    });
+  }
+
+  if (typeof wh.lunch === 'string' && wh.lunch.includes('-')) {
+    const [lunchStart, lunchEnd] = wh.lunch.split('-').map((s) => s.trim());
+    if (lunchStart && lunchEnd && !list.some((p) => p.startTime === lunchStart && p.endTime === lunchEnd)) {
+      list.push({
+        id: 'meta-lunch',
+        periodNumber: null,
+        name: 'Lunch Break',
+        startTime: lunchStart,
+        endTime: lunchEnd,
+        isBreak: true,
+        order: 99,
+      });
+    }
+  }
+
+  if (list.length === 0) return dbPeriods;
+  return list.sort((a, b) => a.startTime.localeCompare(b.startTime));
+}
+
+module.exports = { serializeSlot, serializeDraft, resolveDesignerPeriods };

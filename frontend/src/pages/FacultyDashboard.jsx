@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { getFacultyDashboard, scrapeMyFacultyProfile } from '../api/faculty.js'
-import { apiUrl } from '../api/client.js'
 import FacultyAvatar from '../components/FacultyAvatar.jsx'
 import { useToast } from '../components/Toast.jsx'
 import useAuth from '../hooks/useAuth.js'
@@ -142,13 +141,6 @@ export default function FacultyDashboard() {
             >
               {scraping ? 'Refreshing Profile…' : 'Refresh profile'}
             </button>
-            <a
-              href={apiUrl('/api/faculty/calendar.ics')}
-              className="button button--secondary"
-              download="faculty-timetable.ics"
-            >
-              Export .ics
-            </a>
             <Link className="button button--secondary" to="/timetables">
               All Timetables ↗
             </Link>

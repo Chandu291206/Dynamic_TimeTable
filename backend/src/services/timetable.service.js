@@ -192,7 +192,10 @@ function facultyPayload(faculty) {
 }
 
 async function listClasses() {
-  const classes = await prisma.classRoom.findMany({ orderBy: [{ year: 'asc' }, { branch: 'asc' }, { section: 'asc' }] });
+  const classes = await prisma.classRoom.findMany({
+    where: { slots: { some: {} } },
+    orderBy: [{ year: 'asc' }, { branch: 'asc' }, { section: 'asc' }],
+  });
   return classes.map((classRoom) => ({ ...classRoom, label: classLabel(classRoom) }));
 }
 

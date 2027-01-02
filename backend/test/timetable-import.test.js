@@ -407,3 +407,74 @@ test('generateIcsCalendar: produces valid VCALENDAR output with Asia/Kolkata eve
   assert.match(ics, /SUMMARY:Computer Networks/);
   assert.match(ics, /END:VCALENDAR/);
 });
+
+test('semester scoping: same teacher and time in Semester I and Semester II of same academic year is not a clash', async () => {
+  // sampleCseJson has semester "II Year I Semester" and Dr. G. Prasanthi (staff_id 1652) on Tuesday 09:00-10:40
+  const bookedFaculty = { id: 50, staffId: '1652', name: 'Dr. G. Prasanthi', isActive: true };
+  const sem2Class = {
+    id: 99,
+    year: 3,
+    branch: 'CSE',
+    section: 'II',
+    academicYear: '2026-27',
+    semester: 'III Year II Semester',
+  };
+  const existingSlot = {
+    id: 1,
+    classId: 99,
+    day: 1,
+    startTime: '09:00',
+    endTime: '09:50',
+    facultyId: 50,
+    batchBFacultyId: null,
+    class: sem2Class,
+    faculty: bookedFaculty,
+  };
+
+  const db = createFakeDb({
+    initialClasses: [sem2Class],
+    initialFaculties: [bookedFaculty],
+    initialSlots: [existingSlot],
+  });
+
+  const result = await importTimetableJson(sampleCseJson, { db });
+  assert.equal(result.importedSlotsCount, 24);
+});
+
+test('semester scoping: same teacher and time across different years in the same semester IS a clash', async () => {
+  const bookedFaculty = { id: 50, staffId: '1652', name: 'Dr. G. Prasanthi', isActive: true };
+  const sem1Class = {
+    id: 99,
+    year: 3,
+    branch: 'CSE',
+    section: 'II',
+    academicYear: '2026-27',
+    semester: 'III Year I Semester',
+  };
+  const existingSlot = {
+    id: 1,
+    classId: 99,
+    day: 1,
+    startTime: '09:00',
+    endTime: '09:50',
+    facultyId: 50,
+    batchBFacultyId: null,
+    class: sem1Class,
+    faculty: bookedFaculty,
+  };
+
+  const db = createFakeDb({
+    initialClasses: [sem1Class],
+    initialFaculties: [bookedFaculty],
+    initialSlots: [existingSlot],
+  });
+
+  await assert.rejects(
+    () => importTimetableJson(sampleCseJson, { db }),
+    (err) => {
+      assert.ok(err instanceof ClashError);
+      assert.equal(err.clashes[0].type, 'FACULTY_DOUBLE_BOOKED');
+      return true;
+    },
+  );
+});

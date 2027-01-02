@@ -2,7 +2,7 @@ const prisma = require('../config/database');
 const { timesOverlap, timeToMinutes } = require('../utils/time');
 const { classLabel } = require('./timetable.service');
 const { applyOverrides } = require('./override.service');
-const { academicYearVariants, normalizeAcademicYear } = require('../utils/identity');
+const { academicYearVariants, normalizeAcademicYear, sameSemester } = require('../utils/identity');
 
 class ClashError extends Error {
   constructor(clashes, message = 'Timetable slot conflict detected') {
@@ -223,7 +223,20 @@ function findClashes({
       if (cand.day !== existing.day) continue;
       if (!timesOverlap(cand, existing)) continue;
 
+      const existingClassObj = existing.class || classMap.get(Number(existing.classId));
       const existingClassLabel = existing.class ? classLabel(existing.class) : (existing.classLabel || `Class #${existing.classId}`);
+      const candClassObj = cand.class || classMap.get(Number(cand.classId));
+      const candidateClassLabel = candClassObj ? classLabel(candClassObj) : (cand.classLabel || undefined);
+
+      if (Number(cand.classId) !== Number(existing.classId)) {
+        if (candClassObj?.academicYear && existingClassObj?.academicYear
+            && normalizeAcademicYear(candClassObj.academicYear) !== normalizeAcademicYear(existingClassObj.academicYear)) {
+          continue;
+        }
+        if (!sameSemester(candClassObj?.semester, existingClassObj?.semester)) {
+          continue;
+        }
+      }
 
       // Same class overlap
       if (Number(cand.classId) === Number(existing.classId)) {
@@ -263,6 +276,7 @@ function findClashes({
               endTime: cand.endTime,
               facultyId: cf.id,
               facultyName: facName,
+              ...(candidateClassLabel ? { candidateClassLabel } : {}),
               candidate: cand,
               conflictsWith: {
                 slotId: existing.id,
@@ -312,6 +326,7 @@ function detectExistingClashes(slots = []) {
       const s2 = slots[j];
       if (s1.day !== s2.day) continue;
       if (s1.class?.academicYear && s2.class?.academicYear && normalizeAcademicYear(s1.class.academicYear) !== normalizeAcademicYear(s2.class.academicYear)) continue;
+      if (Number(s1.classId) !== Number(s2.classId) && !sameSemester(s1.class?.semester, s2.class?.semester)) continue;
       if (!timesOverlap(s1, s2)) continue;
 
       const s1Label = s1.class ? classLabel(s1.class) : (s1.classLabel || `Class #${s1.classId}`);
@@ -470,17 +485,19 @@ async function validateSlotNoClash({ slot, excludeSlotId = null, tx = prisma }) 
  * Returns a faculty busy map across all published slots in the same academic year.
  * Format: { [facultyId]: [{ day, startTime, endTime, classId, classLabel, slotId }] }
  */
-async function getFacultyBusyMap({ excludeClassId = null, academicYear = null, tx = prisma } = {}) {
+async function getFacultyBusyMap({ excludeClassId = null, academicYear = null, semester = null, tx = prisma } = {}) {
   let resolvedAcademicYear = academicYear;
-  if (!resolvedAcademicYear && excludeClassId) {
+  let resolvedSemester = semester;
+  if ((!resolvedAcademicYear || !resolvedSemester) && excludeClassId) {
     const excludeClass = await tx.classRoom.findUnique({
       where: { id: Number(excludeClassId) },
-      select: { academicYear: true },
+      select: { academicYear: true, semester: true },
     });
-    resolvedAcademicYear = excludeClass?.academicYear || null;
+    if (!resolvedAcademicYear) resolvedAcademicYear = excludeClass?.academicYear || null;
+    if (!resolvedSemester) resolvedSemester = excludeClass?.semester || null;
   }
 
-  const slots = await tx.timetableSlot.findMany({
+  const allSlots = await tx.timetableSlot.findMany({
     where: {
       ...sameAcademicYearWhere(resolvedAcademicYear),
       ...(excludeClassId ? { classId: { not: Number(excludeClassId) } } : {}),
@@ -491,6 +508,10 @@ async function getFacultyBusyMap({ excludeClassId = null, academicYear = null, t
     },
     include: { class: true },
   });
+
+  const slots = resolvedSemester
+    ? allSlots.filter((s) => sameSemester(resolvedSemester, s.class?.semester))
+    : allSlots;
 
   const busyMap = {};
 

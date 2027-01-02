@@ -4,10 +4,10 @@ import FacultyDetailsDialog from '../components/FacultyDetailsDialog.jsx'
 import TimetableGrid from '../components/TimetableGrid.jsx'
 import TimetableSkeleton from '../components/TimetableSkeleton.jsx'
 import WeeklyTimetableGrid from '../components/WeeklyTimetableGrid.jsx'
+import { useToast } from '../components/Toast.jsx'
 import useTimetable from '../hooks/useTimetable.js'
 import useWeeklyTimetable from '../hooks/useWeeklyTimetable.js'
 import { clearDefaultClassId, getDefaultClassId, setDefaultClassId } from '../utils/defaultClass.js'
-import { apiUrl } from '../api/client.js'
 import { istNowMinutes, todayIst } from '../utils/dates.js'
 import { formatRoom } from '../utils/roomUtils.js'
 
@@ -78,17 +78,20 @@ export default function TimetablePage() {
   const [selectedSlot, setSelectedSlot] = useState(null)
   const [selectedSlotDay, setSelectedSlotDay] = useState('')
   const [defaultClassId, setDefaultClassState] = useState(() => getDefaultClassId())
+  const toast = useToast()
   const triggerRef = useRef(null)
 
-  const isDefaultClass = String(defaultClassId) === String(classId)
+  const isDefaultClass = Boolean(defaultClassId && classId && String(defaultClassId) === String(classId))
 
   const handleToggleDefault = () => {
     if (isDefaultClass) {
       clearDefaultClassId()
       setDefaultClassState(null)
-    } else {
+      toast.info('Default class cleared')
+    } else if (classId) {
       setDefaultClassId(classId)
       setDefaultClassState(String(classId))
+      toast.success('Marked as your default class')
     }
   }
 
@@ -141,14 +144,6 @@ export default function TimetablePage() {
           </button>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-            <a
-              href={apiUrl(`/api/timetable/${encodeURIComponent(classId)}/ics?date=${encodeURIComponent(date)}`)}
-              className="button button--secondary"
-              style={{ padding: '0.4rem 0.75rem', fontSize: '0.84rem' }}
-              download={`timetable-${classId}.ics`}
-            >
-              Export .ics
-            </a>
             <button
               type="button"
               onClick={handleToggleDefault}
@@ -435,12 +430,22 @@ export default function TimetablePage() {
                 <b>{totalWeeklySessions}</b> total {totalWeeklySessions === 1 ? 'session' : 'sessions'} across Monday – Saturday{' '}
                 <span aria-hidden="true">·</span> Click any class card for full faculty profile & room info
               </p>
-              {hasWeeklyOverrides && (
-                <span className="override-legend-indicator">
-                  <span className="legend-dot is-override" aria-hidden="true" />
-                  Contains date-specific override
-                </span>
-              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                {hasWeeklyOverrides && (
+                  <span className="override-legend-indicator">
+                    <span className="legend-dot is-override" aria-hidden="true" />
+                    Contains date-specific override
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="button no-print"
+                  style={{ padding: '0.35rem 0.85rem', fontSize: '0.82rem', minHeight: '36px' }}
+                  onClick={() => window.print()}
+                >
+                  Print / PDF
+                </button>
+              </div>
             </div>
             <WeeklyTimetableGrid
               weeklyData={weekly.data}

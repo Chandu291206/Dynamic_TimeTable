@@ -62,6 +62,34 @@ function normalizeClassTuple({ year, branch, section, academicYear }) {
   };
 }
 
+function normalizeSemesterTerm(value) {
+  const text = String(value || '').trim();
+  if (!text) return null;
+
+  if (/\b(?:ii|2nd|2)\s*sem(?:ester)?\b/i.test(text) || /\bsem(?:ester)?\s*[-:]?\s*(?:ii|2nd|2)\b/i.test(text) || /\beven\b/i.test(text)) {
+    return 'II';
+  }
+  if (/\b(?:i|1st|1)\s*sem(?:ester)?\b/i.test(text) || /\bsem(?:ester)?\s*[-:]?\s*(?:i|1st|1)\b/i.test(text) || /\bodd\b/i.test(text)) {
+    return 'I';
+  }
+
+  const pair = text.match(/^\s*(?:iv|iii|ii|i|[1-4])\s*[-–/]\s*(ii|i|2|1)\s*$/i);
+  if (pair) {
+    return /^(?:ii|2)$/i.test(pair[1]) ? 'II' : 'I';
+  }
+  if (/^(?:ii|2)$/i.test(text)) return 'II';
+  if (/^(?:i|1)$/i.test(text)) return 'I';
+
+  return null;
+}
+
+function sameSemester(semA, semB) {
+  const termA = normalizeSemesterTerm(semA);
+  const termB = normalizeSemesterTerm(semB);
+  if (!termA || !termB) return true;
+  return termA === termB;
+}
+
 module.exports = {
   normalizeStaffId,
   normalizeSubjectCode,
@@ -69,4 +97,6 @@ module.exports = {
   normalizeAcademicYear,
   academicYearVariants,
   latestClasses,
+  normalizeSemesterTerm,
+  sameSemester,
 };

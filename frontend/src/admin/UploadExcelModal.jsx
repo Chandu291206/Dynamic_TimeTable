@@ -1,14 +1,18 @@
 import { useState, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { previewTimetableUpload, uploadTimetable } from '../api/admin.js'
 
+const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
 export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
+  const navigate = useNavigate()
   const [fileName, setFileName] = useState('')
   const [classesData, setClassesData] = useState(null)
   const [parsingError, setParsingError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [uploadError, setUploadError] = useState('')
+  const [uploadClashes, setUploadClashes] = useState([])
   const [showJsonPreview, setShowJsonPreview] = useState(false)
-  const [previewResult, setPreviewResult] = useState(null)
   const [previewLoading, setPreviewLoading] = useState(false)
   const fileInputRef = useRef(null)
 
@@ -20,7 +24,7 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
     setParsingError('')
     setUploadError('')
     setClassesData(null)
-    setPreviewResult(null)
+    setUploadClashes([])
 
     try {
       const [XLSX, { convertTimetableWorkbook }] = await Promise.all([
@@ -115,6 +119,7 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
 
     setSubmitting(true)
     setUploadError('')
+    setUploadClashes([])
 
     try {
       const res = await uploadTimetable(classesData)
@@ -135,6 +140,7 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
             .join('; ')
         : describe(err?.fields)
       setUploadError(String(err?.message || 'Failed to upload converted timetable.') + (fieldErrors ? ` — ${fieldErrors}` : ''))
+      setUploadClashes(Array.isArray(err?.clashes) ? err.clashes : [])
     } finally {
       setSubmitting(false)
     }
@@ -145,7 +151,7 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
     setClassesData(null)
     setParsingError('')
     setUploadError('')
-    setPreviewResult(null)
+    setUploadClashes([])
     setShowJsonPreview(false)
     if (fileInputRef.current) fileInputRef.current.value = ''
   }
@@ -154,11 +160,22 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
     if (!classesData || classesData.length === 0) return
     setPreviewLoading(true)
     setUploadError('')
+    setUploadClashes([])
     try {
       const res = await previewTimetableUpload(classesData)
-      setPreviewResult(res?.data?.items || [])
+      sessionStorage.setItem(
+        'tt_upload_preview',
+        JSON.stringify({
+          fileName,
+          classesData,
+          items: res?.data?.items || [],
+        }),
+      )
+      onClose()
+      navigate('/admin/upload-preview')
     } catch (err) {
       setUploadError(err?.message || 'Failed to preview timetable changes.')
+      setUploadClashes(Array.isArray(err?.clashes) ? err.clashes : [])
     } finally {
       setPreviewLoading(false)
     }
@@ -196,7 +213,27 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
         {uploadError && (
           <div className="form-error-alert" role="alert" style={{ marginBottom: '1rem' }}>
             <span aria-hidden="true">⚠</span>
-            <p>{uploadError}</p>
+            <div>
+              <p>{uploadError}</p>
+              {uploadClashes.length > 0 && (
+                <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.2rem' }}>
+                  {uploadClashes.map((c, idx) => {
+                    const conflictTarget = c.conflictsWith?.classLabel
+                    const conflictText = conflictTarget
+                      ? (c.candidateClassLabel
+                          ? ` (${c.candidateClassLabel} conflicts with ${conflictTarget})`
+                          : (c.message?.includes(conflictTarget) ? '' : ` (conflicts with ${conflictTarget})`))
+                      : ''
+                    return (
+                      <li key={idx}>
+                        <b>{DAY_NAMES[c.day] || `Day ${c.day}`} {c.startTime}–{c.endTime}:</b> {c.message}
+                        {conflictText}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
           </div>
         )}
 
@@ -373,25 +410,6 @@ export default function UploadExcelModal({ isOpen, onClose, onSuccess }) {
             <div className="form-error-alert" role="alert" style={{ marginTop: '1rem' }}>
               <span aria-hidden="true">⚠</span>
               <p>Cannot import. {problems.join('; ')}. Fix the Excel file and select it again.</p>
-            </div>
-          )}
-
-          {previewResult && (
-            <div className="override-preview-box" role="region" aria-label="Upload change preview" style={{ marginTop: '1rem' }}>
-              <strong>Dry-run preview:</strong>
-              <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.2rem' }}>
-                {previewResult.map((p, idx) => (
-                  <li key={idx}>
-                    <b>Year {p.year} · {p.branch} {p.section}</b>: +{p.addedCount} added, -{p.removedCount} removed, {p.changedCount} changed, {p.unchangedCount} unchanged
-                    {p.duplicates?.length > 0 && <span> — {p.duplicates.join('; ')}</span>}
-                    {p.clashes?.length > 0 && (
-                      <span style={{ color: '#b91c1c', fontWeight: 700 }}>
-                        {' '}— {p.clashes.length} clash(es): {p.clashes.map((c) => c.message).join('; ')}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
             </div>
           )}
 

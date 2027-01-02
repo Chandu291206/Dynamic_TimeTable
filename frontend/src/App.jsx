@@ -15,6 +15,7 @@ const AvailabilitySearchPage = lazy(() => import('./pages/AvailabilitySearchPage
 const ChangePasswordPage = lazy(() => import('./pages/ChangePasswordPage.jsx'))
 const DesignerPage = lazy(() => import('./pages/DesignerPage.jsx'))
 const LiveMonitorPage = lazy(() => import('./pages/LiveMonitorPage.jsx'))
+const UploadPreviewPage = lazy(() => import('./pages/UploadPreviewPage.jsx'))
 const CRDashboard = lazy(() => import('./pages/CRDashboard.jsx'))
 const FacultyDashboard = lazy(() => import('./pages/FacultyDashboard.jsx'))
 const PlaceholderPage = lazy(() => import('./pages/PlaceholderPage.jsx'))
@@ -62,6 +63,7 @@ function App() {
                     <Route path="/admin/designer/:classId" element={<DesignerPage />} />
                     <Route path="/admin/live-monitor" element={<LiveMonitorPage />} />
                     <Route path="/admin/monitor" element={<LiveMonitorPage />} />
+                    <Route path="/admin/upload-preview" element={<UploadPreviewPage />} />
                     <Route path="*" element={<PlaceholderPage kind="notFound" />} />
                   </Routes>
                 </Suspense>

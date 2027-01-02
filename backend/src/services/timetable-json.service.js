@@ -397,6 +397,7 @@ async function importWithin(tx, rawJson, { checkClashes = true } = {}) {
     assertNoClashes({
       candidateSlots,
       existingSlots: otherSlots,
+      references: { classes: new Map([[classRoom.id, classRoom]]) },
     });
   }
 

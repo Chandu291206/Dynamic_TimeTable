@@ -3,7 +3,6 @@ import {
   createFaculty,
   deleteFaculty,
   getAdminFaculty,
-  getAdminFacultySyncStatus,
   scrapeFacultyWeb,
   triggerFacultySync,
   updateFaculty,
@@ -44,13 +43,11 @@ export default function FacultyManagement() {
     setLoading(true)
     setError('')
     try {
-      const [facRes, syncRes, browserPdfs] = await Promise.all([
+      const [facRes, browserPdfs] = await Promise.all([
         getAdminFaculty(),
-        getAdminFacultySyncStatus().catch(() => null),
         listStoredBrowserPdfs().catch(() => []),
       ])
       setFacultyList(facRes.data || [])
-      setSyncStatus(syncRes?.data || null)
       setStoredPdfIds(browserPdfs.map((p) => p.facultyId))
     } catch (err) {
       setError(err.message || 'Failed to load faculty records.')
@@ -113,14 +110,19 @@ export default function FacultyManagement() {
 
   const handleSync = async () => {
     setSyncing(true)
+    setSyncStatus(null)
     setError('')
     setSuccess('')
     try {
       const res = await triggerFacultySync()
+      setSyncStatus(res?.data || null)
       setSuccess(`Faculty synchronization completed: ${res.data?.created ?? 0} created, ${res.data?.updated ?? 0} updated, ${res.data?.unchanged ?? 0} unchanged.`)
       await loadData()
     } catch (err) {
       setError(err.message || 'Faculty synchronization failed.')
+      // Refresh the bar so it shows this run and its reason, not the previous one.
+      const latest = await getAdminFacultySyncStatus().catch(() => null)
+      if (latest?.data) setSyncStatus(latest.data)
     } finally {
       setSyncing(false)
     }
@@ -278,12 +280,16 @@ export default function FacultyManagement() {
           <div className="sync-status-strip">
             <span className="sync-dot" data-status={syncStatus.status} />
             <span>
-              <b>Last Sync:</b> {syncStatus.status}
+              <b>Last official sync:</b> {syncStatus.status}
               {syncStatus.finishedAt && ` · ${new Date(syncStatus.finishedAt).toLocaleString()}`}
             </span>
-            <span className="sync-counts">
-              Created: <b>{syncStatus.created ?? 0}</b> | Updated: <b>{syncStatus.updated ?? 0}</b> | Unchanged: <b>{syncStatus.unchanged ?? 0}</b> | Skipped: <b>{syncStatus.skipped ?? 0}</b> | Failed: <b>{syncStatus.failed ?? 0}</b>
-            </span>
+            {syncStatus.status === 'FAILED' ? (
+              <span className="sync-error">{syncStatus.error || 'No reason was recorded.'}</span>
+            ) : (
+              <span className="sync-counts">
+                Created: <b>{syncStatus.created ?? 0}</b> | Updated: <b>{syncStatus.updated ?? 0}</b> | Unchanged: <b>{syncStatus.unchanged ?? 0}</b> | Skipped: <b>{syncStatus.skipped ?? 0}</b> | Failed: <b>{syncStatus.failed ?? 0}</b>
+              </span>
+            )}
           </div>
           {syncStatus?.issues && syncStatus.issues.length > 0 && (
             <div className="form-warning-alert" role="status" style={{ margin: '0.75rem 0', padding: '0.75rem 1rem', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '6px' }}>

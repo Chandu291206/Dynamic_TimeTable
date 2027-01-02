@@ -463,17 +463,24 @@ export default function TimetableDesigner({ classId: propClassId }) {
                           return null
                         }
 
-                        // Check if a slot starts exactly at this period's start time
-                        const slot = daySlots.find((s) => s.startTime === period.startTime)
+                        // Match a slot starting at this period or covering it
+                        const slot = daySlots.find(
+                          (s) =>
+                            s.startTime === period.startTime ||
+                            (s.startTime <= period.startTime && s.endTime >= period.endTime),
+                        )
 
                         if (slot) {
                           // Calculate period span
-                          const endIdx = periods.findIndex((p) => p.endTime === slot.endTime)
                           let span = 1
-                          if (endIdx >= pIdx) {
-                            span = endIdx - pIdx + 1
-                            for (let i = pIdx + 1; i <= endIdx; i++) {
-                              skippedPeriodIndices.add(i)
+                          while (pIdx + span < periods.length) {
+                            const nextP = periods[pIdx + span]
+                            if (nextP.isBreak && !(slot.subject?.isBreak || slot.subject?.code === 'LUNCH')) break
+                            if (slot.startTime <= nextP.startTime && slot.endTime >= nextP.endTime) {
+                              skippedPeriodIndices.add(pIdx + span)
+                              span += 1
+                            } else {
+                              break
                             }
                           }
 

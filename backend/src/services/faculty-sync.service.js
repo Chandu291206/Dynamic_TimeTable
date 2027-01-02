@@ -166,6 +166,11 @@ async function runFacultySync(options = {}) {
         throw new Error('Official faculty PDF exceeds the 15 MB safety limit');
       }
 
+      // A moved file can answer 200 with a web page, so check the PDF signature.
+      if (!buffer.subarray(0, 1024).includes('%PDF-')) {
+        throw new Error(`The staff list address did not return a PDF. The file may have moved: ${sourceUrl}`);
+      }
+
       const parsed = await pdf(buffer);
       text = parsed.text;
     }

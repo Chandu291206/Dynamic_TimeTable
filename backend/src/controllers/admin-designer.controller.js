@@ -15,7 +15,7 @@ const {
   ClashError,
 } = require('../services/clash.service');
 const { classLabel } = require('../services/timetable.service');
-const { serializeSlot, serializeDraft } = require('../services/designer.service');
+const { serializeSlot, serializeDraft, resolveDesignerPeriods } = require('../services/designer.service');
 const { recordLog } = require('../services/timetable-log.service');
 const { timesOverlap } = require('../utils/time');
 const logger = require('../utils/logger');
@@ -181,7 +181,8 @@ async function getDraft(req, res, next) {
       return res.status(404).json({ success: false, error: { code: 'DRAFT_NOT_FOUND', message: 'Draft not found' } });
     }
 
-    const periods = await prisma.period.findMany({ orderBy: [{ order: 'asc' }] });
+    const dbPeriods = await prisma.period.findMany({ orderBy: [{ order: 'asc' }] });
+    const periods = resolveDesignerPeriods(draft.class, dbPeriods);
 
     // Validate draft against published slots of all OTHER classes in the same academic year
     const otherPublishedSlots = await prisma.timetableSlot.findMany({
@@ -200,6 +201,7 @@ async function getDraft(req, res, next) {
     const clashes = findClashes({
       candidateSlots,
       existingSlots: otherPublishedSlots,
+      references: { classes: new Map([[draft.classId, draft.class]]) },
     });
 
     return res.json({
@@ -324,6 +326,7 @@ async function updateCell(req, res, next) {
     assertNoClashes({
       candidateSlots: [candidate],
       existingSlots: combinedExisting,
+      references: { classes: new Map([[draft.classId, draft.class]]) },
     });
 
     // Save cell and increment version
@@ -507,6 +510,7 @@ async function validateDraft(req, res, next) {
     const clashes = findClashes({
       candidateSlots,
       existingSlots: otherPublishedSlots,
+      references: { classes: new Map([[draft.classId, draft.class]]) },
     });
 
     return res.json({
@@ -576,6 +580,7 @@ async function publishDraft(req, res, next) {
       assertNoClashes({
         candidateSlots,
         existingSlots: otherPublishedSlots,
+        references: { classes: new Map([[draft.classId, draft.class]]) },
       });
 
       // 4. Diff-based update of TimetableSlot

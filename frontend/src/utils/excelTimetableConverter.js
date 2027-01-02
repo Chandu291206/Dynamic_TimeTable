@@ -52,7 +52,8 @@ export function parseDates(val) {
 
 export function parseFaculty(value) {
   const list = cleanStr(value)
-    .split(/\s*[/&]\s*|\s+-\s+(?=(?:Dr|Mr|Ms|Mrs|Prof)\b)/i)
+    .split(/\s*[/&]\s*|(?<!\b(?:Batch\s*)?[AB][12]?)\s+-\s+(?=(?:Dr|Mr|Ms|Mrs|Prof)\b)/i)
+    .map((part) => part.replace(/^(?:Batch\s*)?[AB][12]?\s*[-–:]\s*/i, '').trim())
     .map((part) => {
       // "Name (Mr.ABC-929)", "Name (929)" and a missing opening bracket all give 929
       const id = part.match(/(?:\(([^()]*)\)|[\s-]\(?\s*(\d{3,5}))\s*\)?\s*$/)

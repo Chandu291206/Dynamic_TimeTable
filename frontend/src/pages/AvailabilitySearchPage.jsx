@@ -54,22 +54,22 @@ export default function AvailabilitySearchPage() {
           </div>
         </header>
 
-        <div className="selector-panel home-picker-panel" style={{ marginBottom: '1.25rem' }}>
-          <div className="home-picker-fields">
-            <div className="home-picker-field">
+        <div className="availability-controls-card">
+          <div className="availability-filters-grid">
+            <div className="availability-field">
               <label htmlFor="avail-date" className="field-label">Date</label>
-              <input id="avail-date" type="date" className="text-input" value={date} onChange={(e) => setDate(e.target.value)} />
+              <input id="avail-date" type="date" className="text-input availability-input" value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
-            <div className="home-picker-field">
+            <div className="availability-field">
               <label htmlFor="avail-time" className="field-label">Time (IST)</label>
-              <input id="avail-time" type="time" className="text-input" value={time} onChange={(e) => setTime(e.target.value)} />
+              <input id="avail-time" type="time" className="text-input availability-input" value={time} onChange={(e) => setTime(e.target.value)} />
             </div>
-            <div className="home-picker-field">
+            <div className="availability-field availability-field--search">
               <label htmlFor="avail-query" className="field-label">Search</label>
               <input
                 id="avail-query"
                 type="search"
-                className="text-input"
+                className="text-input availability-input"
                 placeholder="Name, department, or room…"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -77,7 +77,7 @@ export default function AvailabilitySearchPage() {
             </div>
           </div>
 
-          <div className="override-action-pills" role="tablist" aria-label="Availability view">
+          <div className="override-action-pills" role="tablist" aria-label="Availability view" style={{ marginBottom: 0 }}>
             <button
               type="button"
               role="tab"
@@ -108,7 +108,7 @@ export default function AvailabilitySearchPage() {
         {loading ? (
           <div className="schedule-state" role="status">Checking live schedule…</div>
         ) : tab === 'faculty' ? (
-          <div className="admin-table-wrapper">
+          <div className="availability-scroll-box">
             <table className="directory-table">
               <thead>
                 <tr>
@@ -141,7 +141,7 @@ export default function AvailabilitySearchPage() {
             </table>
           </div>
         ) : (
-          <div className="admin-table-wrapper">
+          <div className="availability-scroll-box">
             <table className="directory-table">
               <thead>
                 <tr>

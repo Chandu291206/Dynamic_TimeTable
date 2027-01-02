@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { getClasses } from '../api/public.js'
+import ScrollableSelect from '../components/ui/ScrollableSelect.jsx'
 import { getDefaultClassId, setDefaultClassId } from '../utils/defaultClass.js'
 
 const PICKER_STORAGE_KEY = 'tt_home_picker'
@@ -39,7 +40,7 @@ export default function HomePage() {
         const availableClasses = Array.isArray(resData) ? resData : (Array.isArray(resData?.data) ? resData.data : [])
         setClasses(availableClasses)
 
-        if (!selectedYear && defaultClassId) {
+        if (defaultClassId) {
           const def = availableClasses.find((c) => String(c.id) === String(defaultClassId))
           if (def) {
             setSelectedYear(String(def.year))
@@ -53,7 +54,7 @@ export default function HomePage() {
         if (!controller.signal.aborted) setStatus('ready')
       })
     return () => controller.abort()
-  }, [defaultClassId, navigate, selectedYear])
+  }, [defaultClassId, navigate])
 
   const years = useMemo(
     () => [...new Set(classes.map((c) => String(c.year)))].sort((a, b) => Number(a) - Number(b)),
@@ -115,59 +116,39 @@ export default function HomePage() {
 
         <form className="selector-panel home-picker-panel" onSubmit={handleOpenSelected}>
           <div className="home-picker-fields">
-            <div className="home-picker-field">
-              <label htmlFor="home-year" className="field-label">Year</label>
-              <select
-                id="home-year"
-                className="select-input"
-                value={selectedYear}
-                onChange={(e) => {
-                  setSelectedYear(e.target.value)
-                  setSelectedBranch('')
-                  setSelectedSection('')
-                }}
-              >
-                <option value="">Select year</option>
-                {years.map((y) => (
-                  <option key={y} value={y}>Year {y}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="home-picker-field">
-              <label htmlFor="home-branch" className="field-label">Branch</label>
-              <select
-                id="home-branch"
-                className="select-input"
-                value={selectedBranch}
-                disabled={!selectedYear}
-                onChange={(e) => {
-                  setSelectedBranch(e.target.value)
-                  setSelectedSection('')
-                }}
-              >
-                <option value="">Select branch</option>
-                {branches.map((b) => (
-                  <option key={b} value={b}>{b}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="home-picker-field">
-              <label htmlFor="home-section" className="field-label">Section</label>
-              <select
-                id="home-section"
-                className="select-input"
-                value={selectedSection}
-                disabled={!selectedBranch}
-                onChange={(e) => setSelectedSection(e.target.value)}
-              >
-                <option value="">Select section</option>
-                {sections.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-            </div>
+            <ScrollableSelect
+              id="home-year"
+              label="Year"
+              value={selectedYear}
+              placeholder="Select year"
+              options={years.map((y) => ({ value: y, label: `Year ${y}` }))}
+              onChange={(val) => {
+                setSelectedYear(val)
+                setSelectedBranch('')
+                setSelectedSection('')
+              }}
+            />
+            <ScrollableSelect
+              id="home-branch"
+              label="Branch"
+              value={selectedBranch}
+              placeholder="Select branch"
+              disabled={!selectedYear}
+              options={branches.map((b) => ({ value: b, label: b }))}
+              onChange={(val) => {
+                setSelectedBranch(val)
+                setSelectedSection('')
+              }}
+            />
+            <ScrollableSelect
+              id="home-section"
+              label="Section"
+              value={selectedSection}
+              placeholder="Select section"
+              disabled={!selectedBranch}
+              options={sections.map((s) => ({ value: s, label: `Section ${s}` }))}
+              onChange={(val) => setSelectedSection(val)}
+            />
           </div>
 
           <div className="home-picker-actions">
@@ -178,8 +159,8 @@ export default function HomePage() {
             >
               Open timetable <span aria-hidden="true">→</span>
             </button>
-            <Link className="text-link" to="/timetables" style={{ fontSize: '0.9rem' }}>
-              View all {status === 'ready' && classes.length > 0 ? `${classes.length} ` : ''}timetables →
+            <Link className="button button--secondary" to="/timetables">
+              View all {status === 'ready' && classes.length > 0 ? `${classes.length} ` : ''}timetables <span aria-hidden="true">→</span>
             </Link>
           </div>
         </form>

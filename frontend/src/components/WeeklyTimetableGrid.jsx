@@ -156,16 +156,6 @@ export default function WeeklyTimetableGrid({
             </span>
           )}
         </div>
-        <div className="weekly-banner-item no-print" style={{ justifyContent: 'center' }}>
-          <button
-            type="button"
-            className="button button--secondary"
-            style={{ padding: '0.35rem 0.7rem', fontSize: '0.8rem' }}
-            onClick={() => window.print()}
-          >
-            Print / PDF
-          </button>
-        </div>
       </div>
 
       {/* Mobile Week View (< 600px): Day tabs + vertical session cards */}
@@ -353,26 +343,33 @@ export default function WeeklyTimetableGrid({
                             title={`${subjectFullName} (${subjectShortform}) · ${slot.startTime} - ${slot.endTime} · ${roomLabel} · ${facultyName || 'TBA'} · Click for faculty details`}
                             aria-label={`${subjectFullName}, ${slot.startTime} to ${slot.endTime}, ${roomLabel}, faculty ${facultyName || 'TBA'}`}
                           >
-                            <div className="matrix-slot-beside">
-                              <div className="matrix-slot-subject-wrap">
-                                <span className="matrix-slot-subject" title={subjectFullName}>{subjectShortform}</span>
-                                {slot.subject?.electiveTag && (
-                                  <span className="elective-tag-badge" title={`Elective Track: ${slot.subject.electiveTag}`}>
-                                    {slot.subject.electiveTag}
+                            <div className="matrix-slot-cell-row">
+                              <div className="matrix-slot-avatar-wrap">
+                                {(teachers.length ? teachers : [null]).map((f, i) => (
+                                  <FacultyAvatar key={i} faculty={f} size="cell" />
+                                ))}
+                              </div>
+                              <div className="matrix-slot-beside">
+                                <div className="matrix-slot-subject-wrap">
+                                  <span className="matrix-slot-subject" title={subjectFullName}>{subjectShortform}</span>
+                                  {slot.subject?.electiveTag && (
+                                    <span className="elective-tag-badge" title={`Elective Track: ${slot.subject.electiveTag}`}>
+                                      {slot.subject.electiveTag}
+                                    </span>
+                                  )}
+                                </div>
+                                {(teachers.length ? teachers : [null]).map((f, i) => (
+                                  <span key={i} className="matrix-slot-faculty-name" title={f?.name || 'TBA'}>
+                                    {f?.name || 'TBA'}
+                                  </span>
+                                ))}
+                                <span className="matrix-slot-room">{roomLabel}</span>
+                                {slot.isOverride && (
+                                  <span className="override-badge matrix-override-badge">
+                                    Override
                                   </span>
                                 )}
                               </div>
-                              {(teachers.length ? teachers : [null]).map((f, i) => (
-                                <span key={i} className="matrix-slot-faculty-name" title={f?.name || 'TBA'}>
-                                  {f?.name || 'TBA'}
-                                </span>
-                              ))}
-                              <span className="matrix-slot-room">{roomLabel}</span>
-                              {slot.isOverride && (
-                                <span className="override-badge matrix-override-badge">
-                                  Override
-                                </span>
-                              )}
                             </div>
                           </button>
                         </td>,
